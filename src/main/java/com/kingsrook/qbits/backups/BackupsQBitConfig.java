@@ -21,8 +21,10 @@ import java.util.List;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import com.kingsrook.qbits.backups.codec.ArtifactTransform;
+import com.kingsrook.qbits.backups.codec.StreamingCipherTransform;
 import com.kingsrook.qbits.backups.verify.ScratchTarget;
 import com.kingsrook.qbits.backups.storage.BackupStorage;
+import com.kingsrook.qqq.backend.core.crypto.QKeyProviderInterface;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.qbits.QBitConfig;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
@@ -417,7 +419,23 @@ public class BackupsQBitConfig implements QBitConfig
 
 
    /*******************************************************************************
-    ** Getter for artifactTransformResolver (the decrypt hook for verify)
+    ** Turn client-side encryption on: plans may ask for CLIENT_AES256_GCM with an
+    ** encryption key reference, which names a key of this provider (for the
+    ** environment provider, the variable that holds it). The same provider reads
+    ** what it wrote, for verification and restore. Losing the key loses the
+    ** backups it wrote: the provider's store is what has to be kept safe.
+    *******************************************************************************/
+   public BackupsQBitConfig withKeyProvider(QKeyProviderInterface keyProvider)
+   {
+      this.artifactTransformResolver = keyProvider == null ? null : keyRef -> StreamingCipherTransform.forKey(keyProvider, keyRef);
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for artifactTransformResolver: the cipher for an encryption key
+    ** reference, for writing, verifying and restoring (null: no encryption)
     *******************************************************************************/
    public Function<String, ArtifactTransform> getArtifactTransformResolver()
    {
@@ -428,7 +446,9 @@ public class BackupsQBitConfig implements QBitConfig
 
    /*******************************************************************************
     ** Fluent setter for artifactTransformResolver: encryption key reference (the name
-    ** of a key in a key provider) to the transform that decrypts what that key wrote.
+    ** of a key in a key provider) to the transform that encrypts with that key and
+    ** decrypts what it wrote, or null when there is no such key. withKeyProvider
+    ** sets the one built on the QQQ crypto package; this is for a host with its own.
     *******************************************************************************/
    public BackupsQBitConfig withArtifactTransformResolver(Function<String, ArtifactTransform> artifactTransformResolver)
    {

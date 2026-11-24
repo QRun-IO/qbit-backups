@@ -54,7 +54,7 @@ public final class BackupPlanValidator
    private static final Set<String> COMPRESSIONS = Set.of("GZIP", "NONE");
    private static final Set<String> LOCK_MODES   = Set.of("NONE", "GOVERNANCE", "COMPLIANCE");
 
-   /** Replace with the real check when client-side encryption ships (spec 11.2). */
+   /** For a host that installs a cipher of its own outside the config; a configured key provider needs no switch. */
    private static volatile boolean encryptionAvailable = false;
 
 
@@ -69,8 +69,9 @@ public final class BackupPlanValidator
 
 
    /*******************************************************************************
-    ** Tell the validator that client-side encryption is available (the encryption
-    ** work calls this when it installs a cipher).
+    ** Tell the validator that client-side encryption is available although the
+    ** config has no key provider (a host with a cipher of its own). With a key
+    ** provider on the config it is available, and a plan's key is checked too.
     *******************************************************************************/
    public static void setEncryptionAvailable(boolean available)
    {
@@ -193,13 +194,20 @@ public final class BackupPlanValidator
       String policy = settings.string("sensitiveFieldPolicy", "EXCLUDE");
       if("CLIENT_AES256_GCM".equals(mode))
       {
-         if(!encryptionAvailable)
+         var    config   = BackupsRuntime.getConfig();
+         var    resolver = config == null ? null : config.getArtifactTransformResolver();
+         String keyRef   = settings.string("encryptionKeyRef", null);
+         if(!encryptionAvailable && resolver == null)
          {
-            errors.add("Client-side encryption is not available in this version. Use NONE (and keep the sensitive field policy at EXCLUDE).");
+            errors.add("Client-side encryption is not set up for this application: no key provider is configured. Use NONE (and keep the sensitive field policy at EXCLUDE).");
          }
-         else if(settings.string("encryptionKeyRef", null) == null)
+         else if(keyRef == null)
          {
             errors.add("Client-side encryption needs an encryption key reference (the name of the key, never the key itself).");
+         }
+         else if(resolver != null && resolver.apply(keyRef) == null)
+         {
+            errors.add("No key is available for the encryption key reference " + keyRef + ": the key provider has no usable key of that name. Nothing could be encrypted, so the plan was not saved.");
          }
       }
       if("INCLUDE_ENCRYPTED_ONLY".equals(policy) && !"CLIENT_AES256_GCM".equals(mode))
