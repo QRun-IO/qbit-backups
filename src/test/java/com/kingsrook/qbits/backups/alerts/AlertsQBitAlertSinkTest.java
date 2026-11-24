@@ -191,10 +191,10 @@ class AlertsQBitAlertSinkTest
       AlertsQBitAlertSink sink = new AlertsQBitAlertSink();
       int added = sink.registerAlertTypes(instance);
       var types = new ArrayList<>(AlertsInstanceMetaData.of(instance).getAlertTypes().values());
-      assertThat(added).isEqualTo(BackupAlerts.alertTypes().size()).isEqualTo(9);
+      assertThat(added).isEqualTo(BackupAlerts.alertTypes().size()).isEqualTo(10);
       assertThat(types).extracting(t -> t.getName()).containsExactly(
          "backups.plan.missed", "backups.run.failed", "backups.run.missing-in-storage", "backups.files.missing", "backups.verify.failed",
-         "backups.verify.overdue", "backups.plan.owner-invalid", "backups.storage.debris", "backups.restore.completed");
+         "backups.verify.overdue", "backups.plan.owner-invalid", "backups.storage.debris", "backups.restore.completed", "backups.prune.failed");
       assertThat(types).allSatisfy(t ->
       {
          assertThat(t.getGroupName()).isEqualTo("Backups");

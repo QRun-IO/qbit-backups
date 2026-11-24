@@ -43,6 +43,7 @@ public final class BackupAlerts
    public static final String PLAN_OWNER_INVALID   = "backups.plan.owner-invalid";
    public static final String STORAGE_DEBRIS       = "backups.storage.debris";
    public static final String RESTORE_COMPLETED    = "backups.restore.completed";
+   public static final String PRUNE_FAILED         = "backups.prune.failed";
 
    /** The prefix of the heartbeat monitor key of a plan. */
    public static final String HEARTBEAT_PREFIX = "backups.plan:";
@@ -95,7 +96,9 @@ public final class BackupAlerts
          new AlertType(STORAGE_DEBRIS, "Backup storage has debris or orphans", BackupAlertSink.Severity.INFO,
             "Prune clears debris. Orphan prefixes can be imported into the catalog or deleted."),
          new AlertType(RESTORE_COMPLETED, "A restore finished", BackupAlertSink.Severity.INFO,
-            "Nothing to fix unless the restore failed. Open the restore run.")));
+            "Nothing to fix unless the restore failed. Open the restore run."),
+         new AlertType(PRUNE_FAILED, "Old backups could not be deleted", BackupAlertSink.Severity.WARNING,
+            "The daily prune could not prune this plan, so its backups are kept past the plan's retention and storage grows. Run Prune per retention on the plan to see why.")));
    }
 
 

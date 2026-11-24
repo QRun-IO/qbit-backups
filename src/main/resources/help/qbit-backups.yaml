@@ -609,6 +609,14 @@ entries:
     Use **Create default plan** on **Backup plans** and enter a **Storage bucket alias** provided by your application. Review the proposed plan before continuing. The action adds **Nightly full** for data and audit tables with JSONL, gzip and copied files, scheduled at 02:00 UTC with content verification on Sundays at 04:00 UTC.
 
     You can edit the settings afterward. The action creates a plan only when its plan key does not already exist; it does not change an existing plan. Scheduled execution requires your application's scheduler integration.
+- key: process:backupPruneScheduled;slot:help
+  summary: 'Delete, once a day, the backups that every active plan no longer keeps.'
+  content: |
+    This background action prunes every **Backup Plan** that is switched on to its retention: the daily, weekly, monthly and yearly copies the plan keeps, and its minimum. Nobody selects plans or reads a review for it. A plan that is switched off is left alone. A plan that cannot be pruned raises the alert **Old backups could not be deleted**, which its next successful prune clears, and does not stop the others. To see what a prune would delete before it happens, use **Prune per retention** on the plan.
+- key: process:backupRunDuePlans;slot:help
+  summary: 'Start the backups and verifications whose plan schedule has come due.'
+  content: |
+    This background action is how plans run on their own schedule in an application that has no scheduled jobs table. Once a minute it starts every active **Backup Plan** whose schedule has come due since the plan last started, and every verification that has come due. Times missed while the application was down become one run. Where the application has scheduled jobs, each plan has a scheduled job of its own and this action starts nothing. Only the scheduler can run it.
 - key: process:backupVerifyPlan;slot:help
   summary: Verify the latest successful backup of a scheduled plan.
   content: |
