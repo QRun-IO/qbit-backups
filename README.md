@@ -62,6 +62,22 @@ checks empty-state, widget and possible-value-source coverage. Run it with
 
 Always use the Maven wrapper (Maven 3.9.11); Maven 3.10 cannot read the parent POM.
 
+## Encryption
+
+Backup objects are encrypted before they leave the application when a plan's encryption mode is `CLIENT_AES256_GCM` and the host has given the qbit a key provider:
+
+```java
+new BackupsQBitProducer().withQBitConfig(config.withKeyProvider(new EnvKeyProvider())).produce(qInstance);
+```
+
+- The plan's **encryption key reference** names a key of the provider. For `EnvKeyProvider` it is the name of an environment variable that holds 32 random bytes as base64, which is how a secret manager hands a key to a process. `AwsSecretsManagerKeyProvider` reads the same from AWS Secrets Manager. The key is never in a table, a log, a manifest or a message; a run records the reference and a fingerprint.
+- Table parts, the file index and the copies of referenced files are encrypted (Tink streaming AEAD, a fresh data key per object). The manifest and the checksum list stay readable without the key: they hold table names, row counts and checksums (of the stored bytes, and of each part before it was encrypted, which is how a verification knows it read the right content), and no row.
+- A plan cannot be saved, and a run does not start, when the provider has no key for the reference. Nothing is written in the clear instead.
+- **Rotation** (the convention of the QQQ key providers, for a reference `NAME`): keep the old key as `NAME_V<old version>`, put the new key in `NAME`, set `NAME_VERSION` to the new version. New runs are written under the new version; older runs are read with the version in each object's header for as long as that version is kept.
+- **Losing the key loses every backup it wrote.** Keep it where the application's database is not, and keep an old version until every run written under it has been pruned.
+- The sensitive field policy `INCLUDE_ENCRYPTED_ONLY` needs this mode.
+
+
 ## Durable jobs and progress
 
 Run backup now, Resume, scheduled backups, both Restore actions, and Verify backup

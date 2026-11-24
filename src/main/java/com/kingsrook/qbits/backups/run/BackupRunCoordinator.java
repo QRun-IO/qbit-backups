@@ -448,7 +448,8 @@ public class BackupRunCoordinator
       String mode = plan.getValueString("encryptionMode");
       if(mode != null && !"NONE".equals(mode) && !request.getTransform().encrypts())
       {
-         return ("The plan asks for " + mode + " encryption, but no cipher is available in this version. Nothing was written.");
+         return ("The plan asks for " + mode + " encryption, but no key is available for its encryption key reference"
+            + (plan.getValueString("encryptionKeyRef") == null ? "" : " " + plan.getValueString("encryptionKeyRef")) + " (no key provider is configured, or it has no key of that name). Nothing was written.");
       }
       return (null);
    }
