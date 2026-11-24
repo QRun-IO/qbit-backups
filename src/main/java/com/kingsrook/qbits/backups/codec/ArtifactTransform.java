@@ -83,4 +83,15 @@ public interface ArtifactTransform
    {
       return ("");
    }
+
+
+
+   /***************************************************************************
+    ** What a run records to say which key wrote its objects (never the key),
+    ** or null for a transform that has no key.
+    ***************************************************************************/
+   default String keyFingerprint()
+   {
+      return (null);
+   }
 }

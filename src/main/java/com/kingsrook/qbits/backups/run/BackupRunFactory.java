@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import com.kingsrook.qbits.backups.BackupsQBitConfig;
 import com.kingsrook.qbits.backups.BackupsRuntime;
+import com.kingsrook.qbits.backups.codec.ArtifactTransform;
 import com.kingsrook.qbits.backups.model.BackupsTables;
 import com.kingsrook.qbits.backups.scope.PlanSettings;
 import com.kingsrook.qbits.backups.scope.ScopeResolver;
@@ -82,7 +83,7 @@ public final class BackupRunFactory
       QSession          session  = QContext.getQSession();
       String            user     = session == null || session.getUser() == null ? "system:scheduler" : session.getUser().getIdReference();
 
-      return (new BackupRunRequest()
+      BackupRunRequest request = new BackupRunRequest()
          .withSettings(settings)
          .withScope(resolveScope(plan))
          .withTrigger(trigger)
@@ -93,6 +94,23 @@ public final class BackupRunFactory
          .withSourceResolver(BackupsRuntime::storageFor)
          .withInstanceName(config.getInstanceName() != null ? config.getInstanceName() : "qqq")
          .withPlanName(plan.getValueString("name"))
-         .withClock(BackupsRuntime.getClock()));
+         .withClock(BackupsRuntime.getClock());
+
+      ////////////////////////////////////////////////////////////////////////////////
+      // a plan that asks for client-side encryption gets the cipher for its key    //
+      // reference. When there is none (no key provider, or no key of that name),   //
+      // the request stays without one and the coordinator refuses the run: nothing //
+      // is ever written in the clear for a plan that asked for encryption          //
+      ////////////////////////////////////////////////////////////////////////////////
+      String keyRef = settings.string("encryptionKeyRef", null);
+      if("CLIENT_AES256_GCM".equals(settings.string("encryptionMode", "NONE")) && keyRef != null && config.getArtifactTransformResolver() != null)
+      {
+         ArtifactTransform transform = config.getArtifactTransformResolver().apply(keyRef);
+         if(transform != null && transform.encrypts())
+         {
+            request.withTransform(transform, keyRef, transform.keyFingerprint());
+         }
+      }
+      return (request);
    }
 }
