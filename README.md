@@ -62,6 +62,17 @@ checks empty-state, widget and possible-value-source coverage. Run it with
 
 Always use the Maven wrapper (Maven 3.9.11); Maven 3.10 cannot read the parent POM.
 
+## Schedules
+
+Give the qbit a scheduler (`BackupsQBitConfig.withSchedulerName`) and it runs by itself:
+
+- **Backups and verifications** run on each plan's cron. In an application with QQQ's scheduled jobs table every plan has a scheduled job of its own, kept in sync as the plan changes. In an application without that table, `backupRunDuePlans` starts what is due, once a minute. Either way a host builds nothing.
+- **Pruning** runs once a day (`backupPruneScheduled`): every active plan is pruned to its retention. A plan that cannot be pruned raises `backups.prune.failed`.
+- **The SLA check** runs every `slaCheckIntervalSeconds` (`backupCheckSla`).
+
+Without a scheduler nothing is scheduled, and plans run only by hand.
+
+
 ## Encryption
 
 Backup objects are encrypted before they leave the application when a plan's encryption mode is `CLIENT_AES256_GCM` and the host has given the qbit a key provider:
