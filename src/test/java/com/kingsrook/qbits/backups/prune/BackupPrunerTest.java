@@ -318,6 +318,63 @@ class BackupPrunerTest
 
 
    /*******************************************************************************
+    ** A storage that lists objects without their modification times (a listing
+    ** through the object-storage qbit did, for every real bucket) used to make the
+    ** pruner throw as soon as a plan had one unfinished backup, so that plan was
+    ** never pruned again. The run's own record dates the debris: it is deleted when
+    ** the run ended more than 7 days ago, kept before, and a prefix with no times
+    ** and no run record is never deleted as old.
+    *******************************************************************************/
+   @Test
+   void testDebrisIsDatedByItsRunWhenTheStorageListsNoTimes() throws Exception
+   {
+      QRecord plan = plan(7, Map.of());
+      BackupsTestUtils.BACKUPS.withFailWritesFor(key -> key.contains("/tables/blogPost/"));
+      BackupRunResult failed = new BackupRunCoordinator().runPlan(plan, "SCHEDULED");
+      BackupsTestUtils.BACKUPS.withFailWritesFor(null);
+      assertThat(failed.getStatus()).isEqualTo("FAILED");
+      runOnDay(plan, 6);
+
+      com.kingsrook.qbits.backups.storage.BackupStorage noTimes = (com.kingsrook.qbits.backups.storage.BackupStorage) java.lang.reflect.Proxy.newProxyInstance(
+         getClass().getClassLoader(), new Class<?>[] { com.kingsrook.qbits.backups.storage.BackupStorage.class }, (proxy, method, args) ->
+         {
+            try
+            {
+               Object answer = method.invoke(BackupsTestUtils.BACKUPS, args);
+               if("list".equals(method.getName()))
+               {
+                  List<StoredObjectInfo> listed = new java.util.ArrayList<>();
+                  for(Object each : (List<?>) answer)
+                  {
+                     StoredObjectInfo object = (StoredObjectInfo) each;
+                     listed.add(new StoredObjectInfo(object.key(), object.size(), null, object.metadata(), object.lockedUntil()));
+                  }
+                  return (listed);
+               }
+               return (answer);
+            }
+            catch(java.lang.reflect.InvocationTargetException e)
+            {
+               throw (e.getCause());
+            }
+         });
+      BackupsRuntime.getConfig().withStorageResolver(alias -> "backups".equals(alias) ? noTimes : BackupsTestUtils.MEDIA);
+
+      clock.set(DAY_1.plus(Duration.ofDays(6)));
+      assertThat(new BackupPruner().plan(plan).debris()).as("6 days after the run ended it is not debris yet").isEmpty();
+
+      clock.set(DAY_1.plus(Duration.ofDays(8)));
+      BackupPruner.Outcome outcome = new BackupPruner().prune(plan, "tester");
+      assertThat(outcome.debrisPrefixesDeleted()).isEqualTo(1);
+      assertThat(BackupsTestUtils.BACKUPS.list(failed.getRunPrefix())).isEmpty();
+
+      Instant now = DAY_1.plus(Duration.ofDays(30));
+      assertThat(BackupPruner.newestOf(List.of(new StoredObjectInfo("orphan/part", 1, null, Map.of(), null)), null, now)).as("no times and no run record: not old").isEqualTo(now);
+   }
+
+
+
+   /*******************************************************************************
     ** The prefix of a run that never got a manifest is debris once its newest object
     ** is older than 7 days, and not before.
     *******************************************************************************/
