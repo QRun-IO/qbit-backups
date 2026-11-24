@@ -60,6 +60,8 @@ public final class LifecycleProcesses
       processes.addAll(PruneProcess.processes());
 
       BackupsQBitConfig config = BackupsRuntime.getConfig();
+      processes.add(com.kingsrook.qbits.backups.schedule.BackupScheduledPruneProcess.processMetaData(config));
+      processes.add(com.kingsrook.qbits.backups.schedule.BackupDuePlansProcess.processMetaData(config));
       if(config != null && StringUtils.hasContent(config.getSchedulerName()))
       {
          try
