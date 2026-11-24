@@ -142,6 +142,8 @@ class ObjectStorageBackupStorageMinioTest
 
       storage.copy("contract/big.bin", "contract/copy.bin");
       assertThat(storage.list("contract/")).extracting(StoredObjectInfo::key).containsExactly("contract/big.bin", "contract/copy.bin");
+      assertThat(storage.list("contract/")).as("a listing says when each object was written: the pruner dates unfinished backups by it")
+         .allSatisfy(object -> assertThat(object.lastModified()).isNotNull());
       assertThat(storage.presignGet("contract/copy.bin", Duration.ofMinutes(15), "x.bin")).startsWith("http");
       assertThat(storage.deletePermanent("contract/copy.bin")).isEqualTo(BackupStorage.DeleteResult.DELETED);
       assertThat(storage.deletePermanent("contract/copy.bin")).isEqualTo(BackupStorage.DeleteResult.NOT_FOUND);
