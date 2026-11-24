@@ -425,6 +425,44 @@ public class BackupPruner
    /*******************************************************************************
     ** Prefixes of the plan that never got a manifest and are old enough.
     *******************************************************************************/
+   /*******************************************************************************
+    ** When the newest object of an unfinished backup was written. A storage may
+    ** list objects without their times: then the run's own record dates them (its
+    ** end, else its start), and where there is no run record either the prefix is
+    ** taken as written now, so nothing that cannot be dated is deleted as old.
+    *******************************************************************************/
+   static Instant newestOf(List<StoredObjectInfo> objects, QRecord run, Instant now)
+   {
+      Instant newest  = null;
+      boolean undated = false;
+      for(StoredObjectInfo object : objects)
+      {
+         if(object.lastModified() == null)
+         {
+            undated = true;
+         }
+         else if(newest == null || object.lastModified().isAfter(newest))
+         {
+            newest = object.lastModified();
+         }
+      }
+      if(!undated && newest != null)
+      {
+         return (newest);
+      }
+      Instant recorded = run == null ? null : run.getValueInstant("endDate") != null ? run.getValueInstant("endDate") : run.getValueInstant("startDate");
+      if(recorded == null)
+      {
+         return (now);
+      }
+      return (newest != null && newest.isAfter(recorded) ? newest : recorded);
+   }
+
+
+
+   /*******************************************************************************
+    ** The prefixes of backups that never finished and are old enough to delete.
+    *******************************************************************************/
    private List<DebrisPlan> debris(QRecord plan, List<QRecord> allRuns, BackupStorage deleteSide, Instant now) throws QException
    {
       String prefix = planPrefix(plan);
@@ -461,7 +499,7 @@ public class BackupPruner
          {
             continue;
          }
-         Instant newest = objects.stream().map(StoredObjectInfo::lastModified).max(Comparator.naturalOrder()).orElse(now);
+         Instant newest = newestOf(objects, run, now);
          if(newest.isAfter(now.minus(Duration.ofDays(PruneCalculator.DEBRIS_DAYS))))
          {
             continue;

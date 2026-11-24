@@ -128,7 +128,18 @@ public class BackupScheduledPruneProcess implements BackendStep
             // failure it was; a message could carry a key or an endpoint             //
             ///////////////////////////////////////////////////////////////////////////
             failed++;
-            LOG.warn("A backup plan could not be pruned", logPair("plan", planKey), logPair("failure", e.getClass().getSimpleName()));
+            if(e instanceof RuntimeException)
+            {
+               //////////////////////////////////////////////////////////////////////////
+               // a defect, not a condition of the storage: its stack trace says where, //
+               // and holds no data                                                     //
+               //////////////////////////////////////////////////////////////////////////
+               LOG.warn("A backup plan could not be pruned", e, logPair("plan", planKey));
+            }
+            else
+            {
+               LOG.warn("A backup plan could not be pruned", logPair("plan", planKey), logPair("failure", e.getClass().getSimpleName()));
+            }
             BackupAlerts.raise(BackupAlerts.PRUNE_FAILED, planKey, BackupAlertSink.Severity.WARNING, "Old backups of " + plan.getValueString("name") + " could not be deleted",
                "plan", planKey, "failure", e.getClass().getSimpleName());
          }

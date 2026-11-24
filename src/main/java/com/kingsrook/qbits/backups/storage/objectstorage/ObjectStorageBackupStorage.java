@@ -323,7 +323,7 @@ public class ObjectStorageBackupStorage implements BackupStorage
             Page<ObjectSummary> page = bucket.list(ListRequest.prefix(prefix == null ? "" : prefix).pageSize(1000).after(after));
             for(ObjectSummary summary : page.getItems())
             {
-               rs.add(new StoredObjectInfo(summary.getKey(), summary.getSize() == null ? 0 : summary.getSize(), null, new LinkedHashMap<>(), null));
+               rs.add(new StoredObjectInfo(summary.getKey(), summary.getSize() == null ? 0 : summary.getSize(), summary.getLastModified(), new LinkedHashMap<>(), null));
             }
             after = page.getNextToken();
          }
