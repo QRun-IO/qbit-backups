@@ -22,8 +22,6 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import com.kingsrook.qbits.backups.BackupsQBitConfig;
-import com.kingsrook.qbits.backups.BackupsRuntime;
 import com.kingsrook.qbits.backups.model.BackupsTables;
 import com.kingsrook.qbits.backups.permissions.BackupsPermissions;
 import com.kingsrook.qbits.backups.prune.BackupPruner;
@@ -37,7 +35,6 @@ import com.kingsrook.qqq.backend.core.model.actions.processes.RunBackendStepOutp
 import com.kingsrook.qqq.backend.core.model.actions.processes.Status;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.processes.QProcessMetaData;
-import com.kingsrook.qqq.backend.core.model.metadata.scheduleing.QScheduleMetaData;
 import com.kingsrook.qqq.backend.core.processes.implementations.etl.streamedwithfrontend.AbstractLoadStep;
 import com.kingsrook.qqq.backend.core.processes.implementations.etl.streamedwithfrontend.AbstractTransformStep;
 import com.kingsrook.qqq.backend.core.processes.implementations.etl.streamedwithfrontend.ProcessSummaryProviderInterface;
@@ -46,8 +43,9 @@ import static com.kingsrook.qbits.backups.processes.BackupsProcesses.line;
 
 /*******************************************************************************
  ** Prune per retention (spec 9, 10.3).  A record action on backups_plan, and a
- ** table action on backups_run (which prunes the plans of the selected runs); the
- ** plan one also runs daily when the qbit has a scheduler.
+ ** table action on backups_run (which prunes the plans of the selected runs).
+ ** Both are for a person: they show what will be deleted and wait. The daily
+ ** prune of every active plan is BackupScheduledPruneProcess.
  **
  ** Review shows exactly what Result will do: the runs to delete, the runs kept by
  ** class, the runs kept because an object is still locked (with the date), the
@@ -79,12 +77,6 @@ public final class PruneProcess
    {
       QProcessMetaData onPlans = BackupsProcesses.permission(BackupsProcesses.etl(NAME, "Prune per retention", BackupsTables.PLAN, PlanTransform.class, Load.class,
          "This is a preview of what Prune will delete. Nothing is deleted until you continue."), BackupsPermissions.ADMIN);
-
-      BackupsQBitConfig config = BackupsRuntime.getConfig();
-      if(config != null && config.getSchedulerName() != null && !config.getSchedulerName().isBlank())
-      {
-         onPlans.withSchedule(new QScheduleMetaData().withSchedulerName(config.getSchedulerName()).withRepeatSeconds(24 * 3600).withInitialDelaySeconds(3600));
-      }
 
       QProcessMetaData onRuns = BackupsProcesses.permission(BackupsProcesses.etl(NAME_RUNS, "Prune per retention", BackupsTables.RUN, RunTransform.class, Load.class,
          "This is a preview of what Prune will delete for the plans of the selected runs. Nothing is deleted until you continue."), BackupsPermissions.ADMIN);

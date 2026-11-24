@@ -25,6 +25,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
+import com.kingsrook.qbits.backups.alerts.BackupAlerts;
 import com.kingsrook.qbits.backups.BackupsRuntime;
 import com.kingsrook.qbits.backups.BackupsTestUtils;
 import com.kingsrook.qbits.backups.LifecycleTestSupport;
@@ -258,6 +259,92 @@ class LifecycleProcessesTest
       assertThat(EtlSummaries.texts(summaries.review(), false)).anyMatch(t -> t.endsWith("MiB of storage will be freed"));
       assertThat(EtlSummaries.texts(summaries.result(), true)).contains("1 plan was pruned", "2 runs were deleted", "3 stored files were deleted");
       assertThat(BackupsTestUtils.BACKUPS.list(r1.getRunPrefix())).isEmpty();
+   }
+
+
+
+   /*******************************************************************************
+    ** The daily prune, started the way the scheduler starts it: no plan selected,
+    ** nobody at a review screen. Every plan that is switched on is pruned to its
+    ** retention (a plan that is switched off is left alone), so old backups do not
+    ** pile up for ever.
+    *******************************************************************************/
+   @Test
+   void testTheScheduledPrunePrunesEveryActivePlanWithNobodyThere() throws Exception
+   {
+      QRecord plan = LifecycleTestSupport.plan(Map.of("retainDaily", 2, "retainWeekly", 0, "retainMonthly", 0, "retainYearly", 0, "retainMinimum", 0));
+      QRecord off  = LifecycleTestSupport.plan(Map.of("name", "Switched off", "planKey", "switched-off", "prefix", "switched-off", "retainDaily", 1, "retainWeekly", 0, "retainMonthly", 0,
+         "retainYearly", 0, "retainMinimum", 0));
+      BackupRunResult first    = null;
+      BackupRunResult firstOff = null;
+      for(int day = 1; day <= 4; day++)
+      {
+         clock.set(DAY_1.plus(Duration.ofDays(day - 1)));
+         BackupRunResult result = new BackupRunCoordinator().runPlan(plan, "SCHEDULED");
+         first = first == null ? result : first;
+         BackupRunResult other = new BackupRunCoordinator().runPlan(off, "SCHEDULED");
+         firstOff = firstOff == null ? other : firstOff;
+      }
+      new com.kingsrook.qqq.backend.core.actions.tables.UpdateAction().execute(new com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput(BackupsTables.PLAN)
+         .withRecord(new QRecord().withValue("id", off.getValueInteger("id")).withValue("isActive", false)));
+      assertThat(BackupsTestUtils.BACKUPS.list(first.getRunPrefix())).as("the oldest run is there before the prune").isNotEmpty();
+
+      var instance = com.kingsrook.qqq.backend.core.context.QContext.getQInstance();
+      String scheduled = com.kingsrook.qbits.backups.schedule.BackupScheduledPruneProcess.NAME;
+      assertThat(instance.getProcess(PruneProcess.NAME).getSchedule()).as("the action a person runs is not what the schedule runs: it needs plans selected and a review").isNull();
+      assertThat(instance.getProcess(scheduled)).as("the process the schedule runs").isNotNull();
+      assertThat(instance.getProcess(scheduled).getIsHidden()).isTrue();
+      var session = com.kingsrook.qqq.backend.core.context.QContext.getQSession();
+      com.kingsrook.qqq.backend.core.scheduler.SchedulerUtils.runProcess(instance, () -> session, instance.getProcess(scheduled), null, new java.util.HashMap<>());
+      com.kingsrook.qqq.backend.core.context.QContext.init(instance, session);
+
+      assertThat(BackupsTestUtils.BACKUPS.list(first.getRunPrefix())).as("the oldest run of the plan that is on was deleted").isEmpty();
+      assertThat(new BackupCatalog().where(BackupsTables.RUN, "backupPlanId", plan.getValueInteger("id")).stream().filter(run -> !"PRUNED".equals(run.getValueString("status")) && run.getValue("prunedDate") == null))
+         .as("two daily backups are kept").hasSize(2);
+      assertThat(BackupsTestUtils.BACKUPS.list(firstOff.getRunPrefix())).as("a plan that is switched off is not pruned by the schedule").isNotEmpty();
+   }
+
+
+
+   /*******************************************************************************
+    ** With a scheduler on the config the daily prune is scheduled, once a day, and
+    ** the action a person runs is not. A plan whose storage has gone away does
+    ** not stop the others, and raises an alert that its next good prune resolves.
+    *******************************************************************************/
+   @Test
+   void testTheScheduledPruneIsOnTheSchedulerAndOnePlansTroubleDoesNotStopTheOthers() throws Exception
+   {
+      var config = new com.kingsrook.qbits.backups.BackupsQBitConfig().withSchedulerName("testScheduler");
+      var meta   = com.kingsrook.qbits.backups.schedule.BackupScheduledPruneProcess.processMetaData(config);
+      assertThat(meta.getSchedule()).isNotNull();
+      assertThat(meta.getSchedule().getRepeatSeconds()).isEqualTo(24 * 3600);
+      assertThat(meta.getSchedule().getSchedulerName()).isEqualTo("testScheduler");
+      assertThat(com.kingsrook.qbits.backups.schedule.BackupScheduledPruneProcess.processMetaData(new com.kingsrook.qbits.backups.BackupsQBitConfig()).getSchedule())
+         .as("no scheduler, no schedule").isNull();
+
+      QRecord good = LifecycleTestSupport.plan(Map.of("retainDaily", 1, "retainWeekly", 0, "retainMonthly", 0, "retainYearly", 0, "retainMinimum", 0));
+      QRecord bad  = LifecycleTestSupport.plan(Map.of("name", "Storage gone", "planKey", "storage-gone", "prefix", "storage-gone", "storageBucketAlias", "media"));
+      BackupRunResult first = null;
+      for(int day = 1; day <= 3; day++)
+      {
+         clock.set(DAY_1.plus(Duration.ofDays(day - 1)));
+         BackupRunResult result = new BackupRunCoordinator().runPlan(good, "SCHEDULED");
+         first = first == null ? result : first;
+      }
+
+      BackupsRuntime.getConfig().withStorageResolver(alias -> "backups".equals(alias) ? BackupsTestUtils.BACKUPS : null);
+      var sink = new com.kingsrook.qbits.backups.RecordingAlertSink();
+      BackupsRuntime.setAlertSink(sink);
+      var output = new com.kingsrook.qqq.backend.core.model.actions.processes.RunBackendStepOutput();
+      new com.kingsrook.qbits.backups.schedule.BackupScheduledPruneProcess().run(new com.kingsrook.qqq.backend.core.model.actions.processes.RunBackendStepInput(), output);
+
+      assertThat(output.getValueInteger("plansPruned")).isEqualTo(1);
+      assertThat(output.getValueInteger("plansFailed")).isEqualTo(1);
+      assertThat(output.getValueInteger("runsDeleted")).isEqualTo(2);
+      assertThat(BackupsTestUtils.BACKUPS.list(first.getRunPrefix())).as("the plan that could be pruned was").isEmpty();
+      assertThat(bad.getValueString("planKey")).isEqualTo("storage-gone");
+      assertThat(sink.open.values()).as("the plan that could not be pruned says so").anyMatch(alert -> BackupAlerts.PRUNE_FAILED.equals(alert.type()) && alert.dedupeKey().contains("storage-gone"));
+      assertThat(sink.open.values()).as("and only that plan").noneMatch(alert -> BackupAlerts.PRUNE_FAILED.equals(alert.type()) && alert.dedupeKey().contains("nightly"));
    }
 
 
