@@ -41,6 +41,8 @@ import com.kingsrook.qbits.backups.BackupsRuntime;
 import com.kingsrook.qbits.backups.alerts.BackupAlertSink;
 import com.kingsrook.qbits.backups.codec.HashingOutputStream;
 import com.kingsrook.qbits.backups.codec.TableArtifactWriter;
+import com.kingsrook.qbits.backups.codec.ArtifactTransform;
+import com.kingsrook.qbits.backups.codec.StreamingCipherTransform;
 import com.kingsrook.qbits.backups.events.BackupEvents;
 import com.kingsrook.qbits.backups.files.FileCopier;
 import com.kingsrook.qbits.backups.files.FileReference;
@@ -454,7 +456,7 @@ public class BackupEngine
                checkJob();
                if(indexWriter == null)
                {
-                  indexWriter = new FileIndexWriter(storage, runPrefix + "files/index-00001.jsonl.gz", result.getRunKey(), fileLockMode, fileRetainUntil);
+                  indexWriter = new FileIndexWriter(storage, runPrefix + "files/index-00001.jsonl.gz", result.getRunKey(), fileLockMode, fileRetainUntil, request.getTransform());
                }
                FileCopier.IndexEntry entry = copier.process(ref);
                indexWriter.write(entry);
@@ -530,7 +532,7 @@ public class BackupEngine
          started.toString(), finished.toString(), request.getRequestedBy(), request.getSecurityScope(),
          new BackupManifest.ConsistencyInfo(result.getConsistencyAchieved(), List.of()),
          request.getTransform().encrypts()
-            ? new BackupManifest.EncryptionInfo("CLIENT_AES256_GCM", "tink-streaming-aead-AES256_GCM_HKDF_1MB", request.getEncryptionKeyRef(), request.getEncryptionKeyFingerprint())
+            ? new BackupManifest.EncryptionInfo("CLIENT_AES256_GCM", StreamingCipherTransform.SCHEME, request.getEncryptionKeyRef(), request.getEncryptionKeyFingerprint())
             : new BackupManifest.EncryptionInfo("NONE", null, null, null),
          manifestTables, order,
          new BackupManifest.FilesInfo(settings.fileObjectPolicy(), indexKeys, copied + deduplicated, fileBytes + fileBytesRef, missing),
@@ -1085,9 +1087,11 @@ public class BackupEngine
 
 
       /*******************************************************************************
-       ** Constructor.
+       ** Constructor. The index names tables, record keys and where each file came
+       ** from, so in an encrypted run it is encrypted like the rows are: compressed,
+       ** then through the run's transform, then stored.
        *******************************************************************************/
-      FileIndexWriter(BackupStorage storage, String key, String runKey, String lockMode, Instant retainUntil) throws IOException
+      FileIndexWriter(BackupStorage storage, String key, String runKey, String lockMode, Instant retainUntil, ArtifactTransform transform) throws IOException
       {
          WriteOptions options = WriteOptions.create().withMetadata("qqq-backup-run", runKey);
          if(lockMode != null)
@@ -1095,7 +1099,7 @@ public class BackupEngine
             options.withObjectLock(lockMode, retainUntil);
          }
          stored = new HashingOutputStream(storage.openWrite(key, options));
-         raw = new HashingOutputStream(new GZIPOutputStream(stored));
+         raw = new HashingOutputStream(new GZIPOutputStream((transform == null ? ArtifactTransform.IDENTITY : transform).wrap(stored)));
       }
 
 

@@ -176,6 +176,47 @@ class RestoreModesTest
 
 
    /*******************************************************************************
+    ** A restore from an encrypted backup, with the key provider of the config and
+    ** nothing else set up: the edited rows are rolled back, and the file that was
+    ** removed comes back as it was although its copy in the backup is ciphertext.
+    ** Without the key the restore is refused before anything is read or written.
+    *******************************************************************************/
+   @Test
+   void testRestoreFromAnEncryptedBackup() throws Exception
+   {
+      java.util.Map<String, String> env = new java.util.HashMap<>();
+      byte[] key = new byte[32];
+      new java.security.SecureRandom().nextBytes(key);
+      env.put("RESTORE_TEST_KEK", java.util.Base64.getEncoder().encodeToString(key));
+      com.kingsrook.qbits.backups.BackupsRuntime.getConfig().withKeyProvider(new com.kingsrook.qqq.backend.core.crypto.EnvKeyProvider(env::get));
+
+      BackupRunResult run = RestoreTestSupport.backup(Map.of("encryptionMode", "CLIENT_AES256_GCM", "encryptionKeyRef", "RESTORE_TEST_KEK", "sensitiveFieldPolicy", "INCLUDE_ENCRYPTED_ONLY"));
+      assertThat(RestoreTestSupport.manifest(run).encryption().mode()).isEqualTo("CLIENT_AES256_GCM");
+      assertThat(RestoreTestSupport.manifest(run).encryption().keyFingerprint()).startsWith("v1:");
+      assertThat(BackupsTestUtils.BACKUPS.list("").stream().filter(o -> o.key().contains("_files/sha256/")).map(o -> new String(BackupsTestUtils.BACKUPS.getBytes(o.key()))))
+         .as("the copies of the files are ciphertext too").isNotEmpty().noneMatch(content -> content.contains("photo bytes"));
+      byte[] index = BackupsTestUtils.BACKUPS.list("").stream().filter(o -> o.key().endsWith("files/index-00001.jsonl.gz")).map(o -> BackupsTestUtils.BACKUPS.getBytes(o.key())).findFirst().orElseThrow();
+      assertThat(new String(index, 0, 4, java.nio.charset.StandardCharsets.US_ASCII)).as("the file index names record keys and where files came from: it is encrypted too").isEqualTo("QSC1");
+
+      RestoreTestSupport.mutate();
+      BackupsTestUtils.MEDIA.removeIgnoringLock("media/photo-1.jpg");
+
+      RestoreOutcome outcome = new RestoreEngine().execute(RestoreTestSupport.request(run, RestoreRequest.MODE_UPSERT, "blogPost"));
+      assertThat(outcome.getErrors()).isEmpty();
+      assertThat(outcome.getTables().get("blogPost").getUpdated()).isEqualTo(10);
+      assertThat(outcome.getTables().get("blogPost").getFilesRestored()).isEqualTo(1);
+      assertThat(RestoreTestSupport.rows("blogPost").stream().filter(r -> r.getValueInteger("id") == 15).findFirst().orElseThrow().getValueString("title")).isEqualTo("Post 15");
+      assertThat(new String(BackupsTestUtils.MEDIA.getBytes("media/photo-1.jpg"))).isEqualTo("photo bytes 1");
+
+      env.clear();
+      RestoreOutcome refused = new RestoreEngine().review(RestoreTestSupport.request(run, RestoreRequest.MODE_UPSERT, "blogPost"));
+      assertThat(refused.getErrors()).singleElement().asString().contains("This backup is encrypted (key RESTORE_TEST_KEK), and no key provider is available to restore it");
+      assertThat(refused.getTables()).as("nothing was read").isEmpty();
+   }
+
+
+
+   /*******************************************************************************
     ** REPLACE needs the typed confirmation, deletes what is not in the backup, takes a
     ** pre-restore backup first, brings the table back to exactly the backed up rows
     ** (same hash), overwrites a conflicting file, and records the run rows.

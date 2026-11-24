@@ -160,17 +160,35 @@ class BackupPlanValidationTest
    /*******************************************************************************
     ** Including sensitive fields only encrypted needs encryption; client-side
     ** encryption is refused until a cipher is installed, and then needs a key name.
+    ** With a key provider on the config the key must be one the provider has.
     *******************************************************************************/
    @Test
    void testEncryptionRules() throws Exception
    {
       assertThat(errors(save(Map.of("sensitiveFieldPolicy", "INCLUDE_ENCRYPTED_ONLY")))).singleElement().asString().contains("requires client-side encryption");
-      assertThat(errors(save(Map.of("encryptionMode", "CLIENT_AES256_GCM", "encryptionKeyRef", "kek")))).singleElement().asString().contains("not available in this version");
+      assertThat(errors(save(Map.of("encryptionMode", "CLIENT_AES256_GCM", "encryptionKeyRef", "kek")))).singleElement().asString().contains("no key provider is configured");
       assertThat(errors(save(Map.of("sensitiveFieldPolicy", "INCLUDE_ENCRYPTED_ONLY", "encryptionMode", "CLIENT_AES256_GCM", "encryptionKeyRef", "kek")))).hasSize(1);
 
       BackupPlanValidator.setEncryptionAvailable(true);
       assertThat(errors(save(Map.of("sensitiveFieldPolicy", "INCLUDE_ENCRYPTED_ONLY", "encryptionMode", "CLIENT_AES256_GCM", "encryptionKeyRef", "kek")))).isEmpty();
       assertThat(errors(save(Map.of("encryptionMode", "CLIENT_AES256_GCM")))).singleElement().asString().contains("encryption key reference");
+
+      BackupPlanValidator.setEncryptionAvailable(false);
+      byte[] key = new byte[32];
+      new java.security.SecureRandom().nextBytes(key);
+      Map<String, String> env = Map.of("PLAN_TEST_KEK", java.util.Base64.getEncoder().encodeToString(key));
+      com.kingsrook.qbits.backups.BackupsRuntime.getConfig().withKeyProvider(new com.kingsrook.qqq.backend.core.crypto.EnvKeyProvider(env::get));
+      try
+      {
+         assertThat(errors(save(Map.of("planKey", "with-a-key", "sensitiveFieldPolicy", "INCLUDE_ENCRYPTED_ONLY", "encryptionMode", "CLIENT_AES256_GCM", "encryptionKeyRef", "PLAN_TEST_KEK"))))
+            .as("the provider has this key").isEmpty();
+         assertThat(errors(save(Map.of("planKey", "without-a-key", "encryptionMode", "CLIENT_AES256_GCM", "encryptionKeyRef", "NO_SUCH_KEK")))).singleElement().asString()
+            .contains("No key is available for the encryption key reference NO_SUCH_KEK");
+      }
+      finally
+      {
+         com.kingsrook.qbits.backups.BackupsRuntime.getConfig().withKeyProvider(null);
+      }
    }
 
 
