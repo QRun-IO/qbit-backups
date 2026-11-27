@@ -324,6 +324,65 @@ class BackupVerifierTest
 
 
    /*******************************************************************************
+    ** The real thing, from the plan: a key provider on the config, a plan that asks
+    ** for client-side encryption with a key reference. Its run is encrypted without
+    ** anybody handing it a cipher: the objects are ciphertext, the run and its
+    ** manifest record the reference and a fingerprint (never the key), and it
+    ** passes verification by content and a test restore. After a rotation the old
+    ** run still verifies and a new run is written under the new version. When the
+    ** key is gone the old run cannot be verified, and a new run is refused with
+    ** nothing written.
+    *******************************************************************************/
+   @Test
+   void testAPlanThatAsksForEncryptionIsEncryptedByTheKeyProvider() throws Exception
+   {
+      java.util.Map<String, String> env = new java.util.HashMap<>();
+      byte[] first = new byte[32];
+      new java.security.SecureRandom().nextBytes(first);
+      env.put("RUN_TEST_KEK", java.util.Base64.getEncoder().encodeToString(first));
+      BackupsRuntime.getConfig().withKeyProvider(new com.kingsrook.qqq.backend.core.crypto.EnvKeyProvider(env::get));
+
+      QRecord         plan   = plan(Map.of("encryptionMode", "CLIENT_AES256_GCM", "encryptionKeyRef", "RUN_TEST_KEK", "sensitiveFieldPolicy", "INCLUDE_ENCRYPTED_ONLY"));
+      BackupRunResult result = new com.kingsrook.qbits.backups.run.BackupRunCoordinator().runPlan(plan, "MANUAL");
+      assertThat(result.isUsable()).as(String.valueOf(result.getErrorMessage())).isTrue();
+
+      QRecord stored = run(result.getRunId());
+      assertThat(stored.getValueString("encryptionKeyRef")).isEqualTo("RUN_TEST_KEK");
+      assertThat(stored.getValueString("encryptionKeyFingerprint")).matches("v1:[0-9a-f]{16}");
+
+      String key = VerifyTestSupport.firstPartKey(result, "blogPost");
+      assertThat(key).endsWith(".tink");
+      byte[] object = BackupsTestUtils.BACKUPS.getBytes(key);
+      assertThat(new String(object, 0, 4, java.nio.charset.StandardCharsets.US_ASCII)).as("the cipher's header, not a gzip stream").isEqualTo("QSC1");
+      assertThat(new BackupCatalog().where(BackupsTables.ARTIFACT, "backupRunId", result.getRunId()).stream().filter(a -> "TABLE_DATA".equals(a.getValueString("artifactType"))))
+         .isNotEmpty().allSatisfy(a -> assertThat(a.getValueBoolean("encrypted")).isTrue());
+
+      List<VerificationOutcome> good = new BackupVerifier().verifyThrough(result.getRunId(), BackupVerifier.TEST_RESTORE, "MANUAL", "t");
+      assertThat(good).extracting(VerificationOutcome::status).containsExactly("PASSED", "PASSED", "PASSED");
+
+      env.put("RUN_TEST_KEK_V1", env.get("RUN_TEST_KEK"));
+      byte[] second = new byte[32];
+      new java.security.SecureRandom().nextBytes(second);
+      env.put("RUN_TEST_KEK", java.util.Base64.getEncoder().encodeToString(second));
+      env.put("RUN_TEST_KEK_VERSION", "2");
+      assertThat(new BackupVerifier().verify(result.getRunId(), BackupVerifier.CONTENT, "MANUAL", "t").status()).as("written under version 1, verified after the rotation").isEqualTo("PASSED");
+      VerifyTestSupport.clock.advance(java.time.Duration.ofHours(1));
+      BackupRunResult rotated = new com.kingsrook.qbits.backups.run.BackupRunCoordinator().runPlan(reload(plan), "MANUAL");
+      assertThat(rotated.isUsable()).as(String.valueOf(rotated.getErrorMessage())).isTrue();
+      assertThat(run(rotated.getRunId()).getValueString("encryptionKeyFingerprint")).startsWith("v2:");
+
+      env.clear();
+      assertThat(new BackupVerifier().verify(result.getRunId(), BackupVerifier.CONTENT, "MANUAL", "t").messages()).anyMatch(m -> m.contains("No key is available for the key reference RUN_TEST_KEK"));
+      int objects = BackupsTestUtils.BACKUPS.list("").size();
+      BackupRunResult refused = new com.kingsrook.qbits.backups.run.BackupRunCoordinator().runPlan(reload(plan), "MANUAL");
+      assertThat(refused.getStatus()).isEqualTo("FAILED");
+      assertThat(refused.getErrorMessage()).contains("no key is available for its encryption key reference RUN_TEST_KEK").contains("Nothing was written");
+      assertThat(BackupsTestUtils.BACKUPS.list("")).as("nothing was written in the clear instead").hasSize(objects);
+   }
+
+
+
+   /*******************************************************************************
     ** Encrypted runs verify through the decrypt hook; a wrong key fails clearly; no
     ** hook at all is an ERROR that says what to configure.
     *******************************************************************************/

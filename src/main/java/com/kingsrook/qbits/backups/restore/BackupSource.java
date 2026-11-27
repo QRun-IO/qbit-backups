@@ -153,6 +153,14 @@ public final class BackupSource
       }
       Function<BackupManifest.EncryptionInfo, ArtifactTransform> resolver = transformResolver;
       ArtifactTransform resolved = resolver == null ? null : resolver.apply(encryption);
+      if(resolver == null && BackupsRuntime.getConfig() != null && BackupsRuntime.getConfig().getArtifactTransformResolver() != null)
+      {
+         ///////////////////////////////////////////////////////////////////////////
+         // the configured key provider reads what it wrote; a resolver set here  //
+         // (by a host with a cipher of its own) takes its place                  //
+         ///////////////////////////////////////////////////////////////////////////
+         resolved = BackupsRuntime.getConfig().getArtifactTransformResolver().apply(encryption.keyRef());
+      }
       if(resolved == null)
       {
          throw (new QException("This backup is encrypted (key " + encryption.keyRef() + "), and no key provider is available to restore it"));
