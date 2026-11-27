@@ -80,6 +80,7 @@ public class RestoreEngine
    private static final QLogger LOG = QLogger.getLogger(RestoreEngine.class);
 
    private static final long RUNNING_HEARTBEAT_MINUTES = 10;
+   private static final long HEARTBEAT_EVERY_MILLIS      = 30_000;
 
    private final BackupCatalog catalog = new BackupCatalog();
 
@@ -345,10 +346,13 @@ public class RestoreEngine
       row.put("matchOn", request.getMatchOn());
       row.put("targetInstanceName", config.getInstanceName() != null ? config.getInstanceName() : "qqq");
       row.put("scopeSummary", scopeSummary(request, plan));
+      row.put("heartbeatDate", start);
+      row.put("scopeTables", BackupCatalog.restoreScopeText(scopeTables(plan)));
       row.put("automationsSuppressed", request.getSuppressAutomations());
       row.put("esbSuppressed", !request.getPublishEvents());
       row.put("confirmationText", RestoreRequest.MODE_REPLACE.equals(request.getMode()) ? request.getConfirmationText() : null);
       Integer restoreRunId = catalog.insert(BackupsTables.RESTORE_RUN, row);
+      Runnable heartbeat = heartbeat(restoreRunId);
 
       RestoreOutcome outcome = null;
       try
@@ -356,11 +360,11 @@ public class RestoreEngine
          Integer preRestoreRunId = null;
          if(request.getPreRestoreBackup())
          {
-            preRestoreRunId = preRestoreBackup(request, plan);
+            preRestoreRunId = preRestoreBackup(request, plan, heartbeat);
             catalog.update(BackupsTables.RESTORE_RUN, restoreRunId, Map.of("preRestoreBackupRunId", preRestoreRunId));
          }
 
-         RestorePass pass = new RestorePass(request, plan.source(), false, restoreRunId, plan.order(), plan.targets());
+         RestorePass pass = new RestorePass(request, plan.source(), false, restoreRunId, plan.order(), plan.targets()).withHeartbeat(heartbeat);
          outcome = pass.run();
          outcome.setRestoreRunId(restoreRunId);
          outcome.setPreRestoreRunId(preRestoreRunId);
@@ -368,7 +372,7 @@ public class RestoreEngine
          outcome.getNotes().addAll(plan.notes());
 
          resyncSequences(request, plan, outcome);
-         restoreFiles(request, plan, pass, outcome, restoreRunId);
+         restoreFiles(request, plan, pass, outcome, restoreRunId, heartbeat);
          recordResults(request, plan, outcome, restoreRunId, start);
          deleteIdMap(restoreRunId);
          return (outcome);
@@ -405,6 +409,48 @@ public class RestoreEngine
 
 
    /*******************************************************************************
+    ** A heartbeat for the restore run row that writes at most once every
+    ** HEARTBEAT_EVERY_MILLIS (the backup side treats a restore as running while its
+    ** heartbeat is newer than BackupRunCoordinator.HEARTBEAT_STALE).  A failed write
+    ** is logged, never fatal.
+    *******************************************************************************/
+   private Runnable heartbeat(Integer restoreRunId)
+   {
+      long[] last = { System.currentTimeMillis() };
+      return () ->
+      {
+         long now = System.currentTimeMillis();
+         if(now - last[0] < HEARTBEAT_EVERY_MILLIS)
+         {
+            return;
+         }
+         last[0] = now;
+         try
+         {
+            catalog.update(BackupsTables.RESTORE_RUN, restoreRunId, Map.of("heartbeatDate", BackupsRuntime.getClock().instant()));
+         }
+         catch(QException | RuntimeException e)
+         {
+            LOG.warn("Could not record a restore heartbeat", e, logPair("restoreRunId", restoreRunId));
+         }
+      };
+   }
+
+
+
+   /*******************************************************************************
+    ** Every table the restore reads from the backup or writes to.
+    *******************************************************************************/
+   private static List<String> scopeTables(Plan plan)
+   {
+      List<String> tables = new ArrayList<>(plan.order());
+      tables.addAll(plan.targets().values());
+      return (tables);
+   }
+
+
+
+   /*******************************************************************************
     **
     *******************************************************************************/
    private String scopeSummary(RestoreRequest request, Plan plan)
@@ -430,7 +476,7 @@ public class RestoreEngine
    /*******************************************************************************
     ** Back up the target scope (with its files) before writing anything.
     *******************************************************************************/
-   private Integer preRestoreBackup(RestoreRequest request, Plan plan) throws QException
+   private Integer preRestoreBackup(RestoreRequest request, Plan plan, Runnable heartbeat) throws QException
    {
       BackupSource  source = plan.source();
       BackupsQBitConfig config = BackupsRuntime.getConfig();
@@ -462,6 +508,7 @@ public class RestoreEngine
          .withSettings(settings)
          .withScope(new ScopeResolver(QContext.getQInstance()).resolve(settings, rules))
          .withTrigger("PRE_RESTORE")
+         .withHeartbeatListener(heartbeat)
          .withRequestedBy(request.getRequestedBy())
          .withBucketAlias(alias)
          .withStorage(source.getStorage())
@@ -519,11 +566,12 @@ public class RestoreEngine
     ** index.  A conflicting file (different content at the target) is only replaced
     ** by a REPLACE restore.
     *******************************************************************************/
-   private void restoreFiles(RestoreRequest request, Plan plan, RestorePass pass, RestoreOutcome outcome, Integer restoreRunId) throws QException
+   private void restoreFiles(RestoreRequest request, Plan plan, RestorePass pass, RestoreOutcome outcome, Integer restoreRunId, Runnable heartbeat) throws QException
    {
       for(RestorePass.FileWork work : pass.getFileWork())
       {
          JobChunkScope.checkBetweenPages();
+         heartbeat.run();
          if(work.conflict() && !RestoreRequest.MODE_REPLACE.equals(request.getMode()))
          {
             continue;

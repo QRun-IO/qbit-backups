@@ -31,6 +31,7 @@ import com.kingsrook.qbits.backups.BackupsRuntime;
 import com.kingsrook.qbits.backups.codec.ArtifactTransform;
 import com.kingsrook.qbits.backups.codec.HashingOutputStream;
 import com.kingsrook.qbits.backups.codec.JsonlRowCodec;
+import com.kingsrook.qbits.backups.codec.StorageBlobStore;
 import com.kingsrook.qbits.backups.manifest.BackupManifest;
 import com.kingsrook.qbits.backups.storage.BackupStorage;
 import com.kingsrook.qbits.backups.storage.WriteOptions;
@@ -135,7 +136,9 @@ public class TestRestoreVerifier
          }
 
          List<String> excluded = entry.excludedFields() == null ? List.of() : entry.excludedFields().stream().map(BackupManifest.ExcludedField::name).toList();
-         JsonlRowCodec codec = new JsonlRowCodec(table, excluded);
+         ArtifactTransform blobTransform = bundle.isEncrypted() ? bundle.transform() : ArtifactTransform.IDENTITY;
+         JsonlRowCodec codec = new JsonlRowCodec(table, excluded)
+            .withBlobs(StorageBlobStore.readOnly(bundle.storage(), bundle.runPrefix() + "tables/" + name + "/", blobTransform), null);
          ScratchTable  scratchTable = target.create(table, runKey);
 
          int before = findings.mismatches;

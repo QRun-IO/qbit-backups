@@ -19,9 +19,12 @@ package com.kingsrook.qbits.backups.codec;
 
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -37,6 +40,12 @@ import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
  ** names (sorted), values are the raw canonical encodings, never display values.
  ** The text of a line is canonical, so the same rows always give the same bytes
  ** (which is what the rowsHash is computed over).
+ **
+ ** Fields the writer names as separate (BLOB and heavy fields under the
+ ** SEPARATE_OBJECTS policy) are written as {@link BlobReference} objects, and the
+ ** bytes go to the {@link BlobStore}.  Otherwise a BLOB is inline base64, as before.
+ ** A reference is recognized when reading, whatever the policy, so a codec with no
+ ** writer settings reads and re-encodes either form exactly.
  *******************************************************************************/
 public class JsonlRowCodec implements RowCodec
 {
@@ -44,6 +53,9 @@ public class JsonlRowCodec implements RowCodec
 
    private final QTableMetaData   table;
    private final List<String>     fieldNames;
+
+   private BlobStore   blobs;
+   private Set<String> separateFields = new LinkedHashSet<>();
 
 
 
@@ -59,6 +71,22 @@ public class JsonlRowCodec implements RowCodec
          names.removeAll(excludedFields);
       }
       this.fieldNames = new ArrayList<>(names);
+   }
+
+
+
+   /*******************************************************************************
+    ** Where the objects behind references are written (encode) and read (decode),
+    ** and which fields are written as objects.  Without a store, encode only
+    ** computes the references and decode leaves a reference as it is.  A field that
+    ** decode finds written as a reference counts as separate from then on, so a
+    ** codec that read a backup writes its rows the way the backup has them.
+    *******************************************************************************/
+   public JsonlRowCodec withBlobs(BlobStore blobs, Collection<String> separateFields)
+   {
+      this.blobs = blobs;
+      this.separateFields = separateFields == null ? new LinkedHashSet<>() : new LinkedHashSet<>(separateFields);
+      return (this);
    }
 
 
@@ -108,6 +136,14 @@ public class JsonlRowCodec implements RowCodec
          {
             sb.append("null");
          }
+         else if(value instanceof BlobReference reference)
+         {
+            sb.append(reference.toJson());
+         }
+         else if(separateFields.contains(name))
+         {
+            sb.append(BlobCells.externalize(blobs, table, record, name, value).toJson());
+         }
          else
          {
             String text = FieldValueCodec.toCanonicalText(type, value);
@@ -147,7 +183,16 @@ public class JsonlRowCodec implements RowCodec
             }
             else
             {
-               values.put(entry.getKey(), FieldValueCodec.fromJson(field.getType(), entry.getValue()));
+               BlobReference reference = BlobReference.fromNode(entry.getValue());
+               if(reference != null)
+               {
+                  separateFields.add(entry.getKey());
+                  values.put(entry.getKey(), BlobCells.resolve(blobs, field.getType(), reference));
+               }
+               else
+               {
+                  values.put(entry.getKey(), FieldValueCodec.fromJson(field.getType(), entry.getValue()));
+               }
             }
          }
          QRecord record = new QRecord();

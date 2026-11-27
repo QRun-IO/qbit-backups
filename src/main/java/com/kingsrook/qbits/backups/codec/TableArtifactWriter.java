@@ -141,6 +141,23 @@ public class TableArtifactWriter implements Closeable
 
 
    /*******************************************************************************
+    ** Write BLOBs, and the named heavy fields, as separate objects in the store (spec
+    ** 8.3): CSV always references BLOBs; JSONL does so for the named fields.  The
+    ** rows hash is taken over the same references, so a verifier can recompute it.
+    *******************************************************************************/
+   public TableArtifactWriter withBlobs(BlobStore blobs, Collection<String> separateFields)
+   {
+      canonical.withBlobs(blobs, separateFields);
+      if(codec instanceof CsvRowCodec csvCodec)
+      {
+         csvCodec.withBlobs(blobs, separateFields);
+      }
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
     ** Apply an object lock to every part written.
     *******************************************************************************/
    public TableArtifactWriter withObjectLock(String mode, Instant until)

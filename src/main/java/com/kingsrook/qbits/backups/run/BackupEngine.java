@@ -39,7 +39,9 @@ import java.util.zip.GZIPOutputStream;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kingsrook.qbits.backups.BackupsRuntime;
 import com.kingsrook.qbits.backups.alerts.BackupAlertSink;
+import com.kingsrook.qbits.backups.codec.BlobStore;
 import com.kingsrook.qbits.backups.codec.HashingOutputStream;
+import com.kingsrook.qbits.backups.codec.StorageBlobStore;
 import com.kingsrook.qbits.backups.codec.TableArtifactWriter;
 import com.kingsrook.qbits.backups.codec.ArtifactTransform;
 import com.kingsrook.qbits.backups.codec.StreamingCipherTransform;
@@ -294,12 +296,24 @@ public class BackupEngine
 
             List<BackupManifest.ExcludedField> excluded = excludedFields(table, resolved, sensitivePolicy, settings.string("heavyFieldPolicy", "INLINE"));
             List<String> excludedNames = excluded.stream().map(BackupManifest.ExcludedField::name).toList();
+            List<String> separateNames = separateFields(table, excludedNames, settings.string("heavyFieldPolicy", "INLINE"));
 
             ResumeState.TableState prior = request.getResume() == null ? null : request.getResume().table(table.getName());
 
             long[] tableWritten = { 0 };
             List<TableArtifactWriter> writers = new ArrayList<>();
             String tablePrefix = runPrefix + "tables/" + table.getName() + "/";
+            BlobStore blobStore = new StorageBlobStore(storage, tablePrefix, request.getTransform(), () ->
+            {
+               WriteOptions options = WriteOptions.create().withContentType("application/octet-stream")
+                  .withMetadata("qqq-backup-run", result.getRunKey())
+                  .withMetadata("qqq-backup-table", table.getName());
+               if(fileLockMode != null)
+               {
+                  options.withObjectLock(fileLockMode, fileRetainUntil);
+               }
+               return (options);
+            });
             Map<TableArtifactWriter, Integer> lastArtifactIds = new LinkedHashMap<>();
 
             List<FileReference> references = new ArrayList<>();
@@ -328,7 +342,8 @@ public class BackupEngine
                for(String f : "JSONL_AND_CSV".equals(format) ? List.of("JSONL", "CSV") : List.of("CSV".equals(format) ? "CSV" : "JSONL"))
                {
                   TableArtifactWriter writer = new TableArtifactWriter(storage, tablePrefix, table, excludedNames, f, compression, settings.targetPartBytes(), MAX_ROWS_PER_PART,
-                     request.getTransform(), result.getRunKey()).withObjectLock(fileLockMode, fileRetainUntil);
+                     request.getTransform(), result.getRunKey()).withObjectLock(fileLockMode, fileRetainUntil)
+                     .withBlobs(blobStore, separateNames);
                   writer.withPartListener(part ->
                   {
                      try
@@ -661,6 +676,29 @@ public class BackupEngine
 
 
    /*******************************************************************************
+    ** The fields written as separate objects: under the SEPARATE_OBJECTS heavy field
+    ** policy, every BLOB and heavy field that is kept.  (CSV writes BLOBs as
+    ** references under every policy.)  The primary key is never separate.
+    *******************************************************************************/
+   private List<String> separateFields(QTableMetaData table, List<String> excludedNames, String heavyPolicy)
+   {
+      List<String> names = new ArrayList<>();
+      if("SEPARATE_OBJECTS".equals(heavyPolicy))
+      {
+         for(QFieldMetaData field : table.getFields().values())
+         {
+            if(!field.getName().equals(table.getPrimaryKeyField()) && !excludedNames.contains(field.getName()) && (field.getType() == QFieldType.BLOB || field.getIsHeavy()))
+            {
+               names.add(field.getName());
+            }
+         }
+      }
+      return (names);
+   }
+
+
+
+   /*******************************************************************************
     ** The fields left out of a table, by policy.  The primary key is never left out.
     *******************************************************************************/
    private List<BackupManifest.ExcludedField> excludedFields(QTableMetaData table, ScopeResolver.ResolvedTable resolved, String sensitivePolicy, String heavyPolicy)
@@ -716,6 +754,10 @@ public class BackupEngine
       {
          LOG.warn("Could not record a heartbeat", e);
          request.getProgress().warn("Could not record a heartbeat");
+      }
+      if(request.getHeartbeatListener() != null)
+      {
+         request.getHeartbeatListener().run();
       }
    }
 

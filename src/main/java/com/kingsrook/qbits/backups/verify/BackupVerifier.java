@@ -36,8 +36,11 @@ import com.kingsrook.qbits.backups.BackupsRuntime;
 import com.kingsrook.qbits.backups.alerts.BackupAlertSink;
 import com.kingsrook.qbits.backups.alerts.BackupAlerts;
 import com.kingsrook.qbits.backups.codec.ArtifactTransform;
+import com.kingsrook.qbits.backups.codec.BlobReference;
+import com.kingsrook.qbits.backups.codec.BlobStore;
 import com.kingsrook.qbits.backups.codec.HashingOutputStream;
 import com.kingsrook.qbits.backups.codec.JsonlRowCodec;
+import com.kingsrook.qbits.backups.codec.StorageBlobStore;
 import com.kingsrook.qbits.backups.manifest.BackupManifest;
 import com.kingsrook.qbits.backups.manifest.TableFingerprints;
 import com.kingsrook.qbits.backups.model.BackupsTables;
@@ -305,6 +308,7 @@ public class BackupVerifier
       MessageDigest rowsDigest = HashingOutputStream.newSha256();
       long          rows       = 0;
       boolean       hasJsonl   = false;
+      BlobStore     blobs      = StorageBlobStore.readOnly(bundle.storage(), bundle.runPrefix() + "tables/" + entry.name() + "/", bundle.isEncrypted() ? bundle.transform() : ArtifactTransform.IDENTITY);
       int           partCount  = 0;
       int           before     = findings.mismatches;
 
@@ -321,7 +325,7 @@ public class BackupVerifier
             {
                parsedRows[0]++;
                rowsDigest.update((line + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
-               checkRow(entry.name(), part.key(), parsedRows[0], line, codec, roundTrip, findings);
+               checkRow(entry.name(), part.key(), parsedRows[0], line, codec, roundTrip, blobs, findings);
             } : null);
 
             if(!scan.sha256Stored().equals(part.sha256Stored()))
@@ -392,7 +396,7 @@ public class BackupVerifier
     ** Parse one row with the codec (and check the exact round trip when the table
     ** is unchanged).  Without a table, check only that it is a JSON object.
     *******************************************************************************/
-   private void checkRow(String table, String partKey, long rowNumber, String line, JsonlRowCodec codec, boolean roundTrip, VerifyFindings findings) throws QException
+   private void checkRow(String table, String partKey, long rowNumber, String line, JsonlRowCodec codec, boolean roundTrip, BlobStore blobs, VerifyFindings findings) throws QException
    {
       try
       {
@@ -408,6 +412,20 @@ public class BackupVerifier
          if(roundTrip && !codec.encode(record).equals(line))
          {
             findings.mismatch("Row " + rowNumber + " of " + partKey + " does not survive a decode and encode round trip (table " + table + ")");
+         }
+         for(Map.Entry<String, Serializable> value : record.getValues().entrySet())
+         {
+            if(value.getValue() instanceof BlobReference reference)
+            {
+               try
+               {
+                  blobs.get(reference);
+               }
+               catch(IOException | RuntimeException e)
+               {
+                  findings.mismatch("Row " + rowNumber + " of " + partKey + " field " + value.getKey() + " (table " + table + "): " + e.getMessage());
+               }
+            }
          }
       }
       catch(IOException | QException e)

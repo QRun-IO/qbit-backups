@@ -258,6 +258,59 @@ public class BackupCatalog
 
 
    /*******************************************************************************
+    ** The restore runs (spec 9.4) that are RUNNING with a heartbeat newer than the
+    ** cutoff: a backup of the tables they cover must not start.
+    *******************************************************************************/
+   public List<QRecord> liveRestoreRuns(Instant heartbeatCutoff) throws QException
+   {
+      List<QRecord> live = new ArrayList<>();
+      for(QRecord restore : where(BackupsTables.RESTORE_RUN, "status", "RUNNING"))
+      {
+         Instant heartbeat = restore.getValueInstant("heartbeatDate");
+         if(heartbeat != null && heartbeat.isAfter(heartbeatCutoff))
+         {
+            live.add(restore);
+         }
+      }
+      return (live);
+   }
+
+
+
+   /*******************************************************************************
+    ** The tables a restore run reads and writes, as stored in its scopeTables field
+    ** (comma separated).  Empty when the row does not say.
+    *******************************************************************************/
+   public static java.util.Set<String> restoreScopeTables(QRecord restore)
+   {
+      java.util.Set<String> tables = new java.util.LinkedHashSet<>();
+      String text = restore.getValueString("scopeTables");
+      if(text != null)
+      {
+         for(String name : text.split(","))
+         {
+            if(!name.isBlank())
+            {
+               tables.add(name.trim());
+            }
+         }
+      }
+      return (tables);
+   }
+
+
+
+   /*******************************************************************************
+    ** The scopeTables text for a restore of these tables.
+    *******************************************************************************/
+   public static String restoreScopeText(java.util.Collection<String> tables)
+   {
+      return (String.join(",", new java.util.LinkedHashSet<>(tables)));
+   }
+
+
+
+   /*******************************************************************************
     ** The QUEUED runs, oldest first.
     *******************************************************************************/
    public List<QRecord> queuedRuns() throws QException

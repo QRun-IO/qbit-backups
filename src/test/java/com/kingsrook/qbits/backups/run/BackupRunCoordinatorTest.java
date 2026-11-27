@@ -420,6 +420,109 @@ class BackupRunCoordinatorTest
 
 
    /*******************************************************************************
+    ** A restore row as the restore engine writes it: RUNNING, a heartbeat, its tables.
+    *******************************************************************************/
+   private Integer restoreRun(String status, Instant heartbeat, String scopeTables) throws Exception
+   {
+      Map<String, Serializable> values = new java.util.LinkedHashMap<>();
+      values.put("status", status);
+      values.put("startDate", heartbeat);
+      values.put("heartbeatDate", heartbeat);
+      values.put("scopeTables", scopeTables);
+      values.put("mode", "UPSERT");
+      return (catalog.insert(BackupsTables.RESTORE_RUN, values));
+   }
+
+
+
+   /*******************************************************************************
+    ** Spec 9.4, the mirror of the restore-side check: a backup refuses to start while a
+    ** RUNNING restore with a live heartbeat covers a table of its scope.  The refusal is
+    ** visible (a CANCELLED run row, a warning), and nothing is written to storage.
+    *******************************************************************************/
+   @Test
+   void testBackupRefusedWhileRestoreOfSameTablesRuns() throws Exception
+   {
+      QRecord plan    = LifecycleTestSupport.plan(Map.of());
+      Integer restore = restoreRun("RUNNING", clock.instant().minusSeconds(60), "blogPost,author");
+
+      BackupRunResult result = new BackupRunCoordinator().runPlan(plan, "SCHEDULED");
+      assertThat(result.getStatus()).isEqualTo(BackupRunCoordinator.REFUSED_RESTORE_RUNNING);
+      assertThat(result.getErrorMessage()).startsWith("REFUSED_RESTORE_RUNNING").contains("restore run " + restore);
+
+      QRecord row = catalog.get(BackupsTables.RUN, result.getRunId()).orElseThrow();
+      assertThat(row.getValueString("status")).isEqualTo("CANCELLED");
+      assertThat(row.getValueString("errorMessage")).startsWith("REFUSED_RESTORE_RUNNING");
+      assertThat(row.getValueInteger("warningCount")).isEqualTo(1);
+      assertThat(alerts.raised).containsExactly("backups.run.refused_restore_running|backups.run.refused_restore_running:nightly");
+      assertThat(BackupsTestUtils.BACKUPS.list("")).isEmpty();
+      assertThat(catalog.get(BackupsTables.RESTORE_RUN, restore).orElseThrow().getValueString("status")).as("the restore is left alone").isEqualTo("RUNNING");
+   }
+
+
+
+   /*******************************************************************************
+    ** Only a live restore of the same tables holds a backup back: a restore of other
+    ** tables, one that stopped sending heartbeats (a killed pod) and one that is over
+    ** do not.
+    *******************************************************************************/
+   @Test
+   void testRestoreOfOtherTablesStaleOrFinishedDoesNotBlock() throws Exception
+   {
+      restoreRun("RUNNING", clock.instant().minusSeconds(60), "somethingElse");
+      restoreRun("RUNNING", clock.instant().minus(Duration.ofMinutes(11)), "blogPost");
+      restoreRun("SUCCEEDED", clock.instant().minusSeconds(60), "blogPost");
+
+      BackupRunResult result = new BackupRunCoordinator().runPlan(LifecycleTestSupport.plan(Map.of()), "SCHEDULED");
+      assertThat(result.isUsable()).as(result.getErrorMessage()).isTrue();
+   }
+
+
+
+   /*******************************************************************************
+    ** A running restore that does not say which tables it covers is assumed to cover
+    ** them all (a row from a host that has not added the column yet cannot be a live
+    ** one, as it has no heartbeat either).
+    *******************************************************************************/
+   @Test
+   void testRestoreWithoutTableListBlocksEveryBackup() throws Exception
+   {
+      restoreRun("RUNNING", clock.instant().minusSeconds(5), null);
+      BackupRunResult result = new BackupRunCoordinator().runPlan(LifecycleTestSupport.plan(Map.of()), "MANUAL");
+      assertThat(result.getStatus()).isEqualTo(BackupRunCoordinator.REFUSED_RESTORE_RUNNING);
+   }
+
+
+
+   /*******************************************************************************
+    ** A queued run is not refused: it waits, and starts once the restore is over.
+    *******************************************************************************/
+   @Test
+   void testQueuedRunWaitsForRestore() throws Exception
+   {
+      QRecord plan    = LifecycleTestSupport.plan(Map.of());
+      Integer restore = restoreRun("RUNNING", clock.instant().minusSeconds(30), "author,blogPost");
+      Map<String, Serializable> values = new java.util.LinkedHashMap<>();
+      values.put("backupPlanId", plan.getValueInteger("id"));
+      values.put("runKey", "queued-restore-wait");
+      values.put("trigger", "MANUAL");
+      values.put("status", BackupRunCoordinator.QUEUED);
+      values.put("startDate", clock.instant());
+      Integer queued = catalog.insert(BackupsTables.RUN, values);
+
+      assertThat(new BackupRunCoordinator().drainQueue()).as("the restore holds it back").isEmpty();
+      assertThat(catalog.get(BackupsTables.RUN, queued).orElseThrow().getValueString("status")).isEqualTo("QUEUED");
+
+      catalog.update(BackupsTables.RESTORE_RUN, restore, Map.of("status", "SUCCEEDED"));
+      List<BackupRunResult> drained = new BackupRunCoordinator().drainQueue();
+      assertThat(drained).hasSize(1);
+      assertThat(drained.get(0).getRunId()).isEqualTo(queued);
+      assertThat(drained.get(0).isUsable()).as(drained.get(0).getErrorMessage()).isTrue();
+   }
+
+
+
+   /*******************************************************************************
     ** A durable job refused for capacity must not escape into the inline queue.
     *******************************************************************************/
    @Test

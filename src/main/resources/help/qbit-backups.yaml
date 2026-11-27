@@ -346,6 +346,14 @@ entries:
   summary: 'When this operation started.'
 - key: table:backups_restore_run;field:endDate
   summary: 'When this operation ended.'
+- key: table:backups_restore_run;field:heartbeatDate
+  summary: 'When the running restore last reported activity.'
+  content: |
+    A backup of the same tables does not start while a restore with a recent heartbeat is running, and waits or is refused until it is done. A restore that stops reporting for ten minutes is treated as dead.
+- key: table:backups_restore_run;field:scopeTables
+  summary: 'The tables this restore reads from the backup and writes to.'
+  content: |
+    Table names, comma separated. A backup that covers any of them does not start while this restore is running.
 - key: table:backups_restore_run;field:status
   summary: 'The recorded progress or final state of this operation.'
 - key: table:backups_restore_run;field:mode
