@@ -96,6 +96,7 @@ public class RestorePass
    private final Integer             restoreRunId;
    private final List<String>        order;
    private final Map<String, String> targets;
+   private Runnable                   heartbeat;
    private final QInstance           qInstance = QContext.getQInstance();
 
    private final RestoreOutcome                outcome  = new RestoreOutcome();
@@ -169,12 +170,29 @@ public class RestorePass
     *******************************************************************************/
    public RestorePass(RestoreRequest request, BackupSource source, boolean dryRun, Integer restoreRunId, List<String> order, Map<String, String> targets)
    {
+      this.heartbeat = () ->
+      {
+      };
       this.request = request;
       this.source = source;
       this.dryRun = dryRun;
       this.restoreRunId = restoreRunId;
       this.order = order;
       this.targets = targets;
+   }
+
+
+
+   /*******************************************************************************
+    ** Be told at every page that the restore is alive (the engine keeps the restore
+    ** run's heartbeat from it).
+    *******************************************************************************/
+   public RestorePass withHeartbeat(Runnable heartbeat)
+   {
+      this.heartbeat = heartbeat == null ? () ->
+      {
+      } : heartbeat;
+      return (this);
    }
 
 
@@ -202,6 +220,7 @@ public class RestorePass
       for(String name : order)
       {
          JobChunkScope.checkBetweenPages();
+         heartbeat.run();
          restoreTable(name);
       }
       retryPass();
@@ -569,6 +588,7 @@ public class RestorePass
    private void processPage(TableContext c, List<QRecord> page) throws QException
    {
       JobChunkScope.checkBetweenPages();
+      heartbeat.run();
       RestoreOutcome.TableOutcome o = c.outcome;
       o.addRows(page.size());
 

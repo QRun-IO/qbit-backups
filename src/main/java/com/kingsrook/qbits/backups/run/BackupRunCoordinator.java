@@ -24,6 +24,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Collection;
+import java.util.Set;
 import java.util.UUID;
 import com.kingsrook.qbits.backups.BackupsQBitConfig;
 import com.kingsrook.qbits.backups.BackupsRuntime;
@@ -51,6 +53,12 @@ import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
  ** warning.  When the instance is full the run stays QUEUED and is started, oldest
  ** first, as slots free up (drainQueue runs after every managed run).
  **
+ ** A backup also refuses to start while a restore of any of the same tables is
+ ** running (spec 9.4; RestoreEngine refuses the other way round): a RUNNING
+ ** backups_restore_run with a live heartbeat whose scopeTables overlap the backup's
+ ** tables.  The refusal is visible like a skipped trigger (a CANCELLED run row saying
+ ** REFUSED_RESTORE_RUNNING and a warning); a queued run simply waits.
+ **
  ** The scheduled entry point and the Run backup now action both come through here.
  *******************************************************************************/
 public class BackupRunCoordinator
@@ -60,7 +68,8 @@ public class BackupRunCoordinator
    /** A RUNNING run whose heartbeat is older than this is dead (spec 9.1). */
    public static final Duration HEARTBEAT_STALE = Duration.ofMinutes(10);
 
-   public static final String SKIPPED_CONCURRENT = "SKIPPED_CONCURRENT";
+   public static final String SKIPPED_CONCURRENT        = "SKIPPED_CONCURRENT";
+   public static final String REFUSED_RESTORE_RUNNING   = "REFUSED_RESTORE_RUNNING";
    public static final String QUEUED             = "QUEUED";
 
    private static final Object LEASE_LOCK = new Object();
@@ -164,7 +173,7 @@ public class BackupRunCoordinator
             }
          }
       }
-      Claim claim = claim(plan.getValueInteger("id"), existingRunId, trigger, request.getRequestedBy(), identity == null, request.getRunKey());
+      Claim claim = claim(plan.getValueInteger("id"), existingRunId, trigger, request.getRequestedBy(), identity == null, request.getRunKey(), tablesOf(request));
       try
       {
          if(claim.outcome != Outcome.STARTED)
@@ -200,7 +209,11 @@ public class BackupRunCoordinator
     *******************************************************************************/
    public BackupRunResult runAdHoc(BackupRunRequest request) throws QException
    {
-      Claim claim = claim(null, null, request.getTrigger(), request.getRequestedBy(), false);
+      Claim claim = claim(null, null, request.getTrigger(), request.getRequestedBy(), false, null, tablesOf(request));
+      if(claim.outcome == Outcome.REFUSED)
+      {
+         return (claim.toResult());
+      }
       try
       {
          return (execute(request, claim.runId));
@@ -244,7 +257,7 @@ public class BackupRunCoordinator
       }
 
       BackupRunRequest request = BackupRunFactory.forPlan(plan, "MANUAL").withProgress(progress);
-      Claim claim = claim(plan.getValueInteger("id"), run.getValueInteger("id"), run.getValueString("trigger"), request.getRequestedBy(), false);
+      Claim claim = claim(plan.getValueInteger("id"), run.getValueInteger("id"), run.getValueString("trigger"), request.getRequestedBy(), false, null, tablesOf(request));
       if(claim.outcome != Outcome.STARTED)
       {
          BackupRunResult refused = claim.toResult();
@@ -316,6 +329,11 @@ public class BackupRunCoordinator
             {
                continue;
             }
+            QRecord plan = planId == null ? null : catalog.get(BackupsTables.PLAN, planId).orElse(null);
+            if(plan != null && runningRestoreFor(tablesOfPlan(plan)) != null)
+            {
+               continue;
+            }
             catalog.update(BackupsTables.RUN, queued.getValueInteger("id"), Map.of("status", "RUNNING", "heartbeatDate", now()));
             return (queued);
          }
@@ -339,17 +357,7 @@ public class BackupRunCoordinator
    /*******************************************************************************
     ** The lease: insert (or reuse) the run row and decide.
     *******************************************************************************/
-   private Claim claim(Integer planId, Integer existingRunId, String trigger, String requestedBy, boolean queueIfFull) throws QException
-   {
-      return (claim(planId, existingRunId, trigger, requestedBy, queueIfFull, null));
-   }
-
-
-
-   /*******************************************************************************
-    ** Persist the job identity in the initial claim, before any external writes.
-    *******************************************************************************/
-   private Claim claim(Integer planId, Integer existingRunId, String trigger, String requestedBy, boolean queueIfFull, String runKey) throws QException
+   private Claim claim(Integer planId, Integer existingRunId, String trigger, String requestedBy, boolean queueIfFull, String runKey, Collection<String> tables) throws QException
    {
       synchronized(LEASE_LOCK)
       {
@@ -373,6 +381,12 @@ public class BackupRunCoordinator
          if(planId != null && live.stream().anyMatch(r -> planId.equals(r.getValueInteger("backupPlanId")) && !claimedId.equals(r.getValueInteger("id"))))
          {
             return (skip(planId, runId, existingRunId == null, "a run of this plan is already running"));
+         }
+
+         String restoring = runningRestoreFor(tables);
+         if(restoring != null)
+         {
+            return (refuseForRestore(planId, runId, existingRunId == null, restoring));
          }
 
          if(planId != null && live.size() >= maxConcurrentRuns() && queueIfFull)
@@ -402,6 +416,94 @@ public class BackupRunCoordinator
          }
          return (new Claim(Outcome.STARTED, runId, null));
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** A message when a restore that covers any of these tables is running with a live
+    ** heartbeat (spec 9.4), else null.  A restore row that does not name its tables is
+    ** assumed to cover them all.
+    *******************************************************************************/
+   private String runningRestoreFor(Collection<String> tables) throws QException
+   {
+      if(tables == null || tables.isEmpty())
+      {
+         return (null);
+      }
+      for(QRecord restore : catalog.liveRestoreRuns(cutoff()))
+      {
+         Set<String> covered = BackupCatalog.restoreScopeTables(restore);
+         if(covered.isEmpty() || tables.stream().anyMatch(covered::contains))
+         {
+            return ("a restore of the same tables is running (restore run " + restore.getValueInteger("id") + "); wait for it to finish, then back up");
+         }
+      }
+      return (null);
+   }
+
+
+
+   /*******************************************************************************
+    ** The names of the tables a request will back up.
+    *******************************************************************************/
+   private static List<String> tablesOf(BackupRunRequest request)
+   {
+      return (request.getScope() == null ? List.of() : request.getScope().tables().stream().map(t -> t.name()).toList());
+   }
+
+
+
+   /*******************************************************************************
+    ** The names of the tables a plan backs up (empty when its scope cannot be resolved:
+    ** such a run fails on its own, it is not held back here).
+    *******************************************************************************/
+   private static Collection<String> tablesOfPlan(QRecord plan)
+   {
+      try
+      {
+         return (BackupRunFactory.resolveScope(plan).names());
+      }
+      catch(QException | RuntimeException e)
+      {
+         return (List.of());
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Record that a backup was refused because a restore of its tables is running: a
+    ** visible run row (when this call made it), and a warning.
+    *******************************************************************************/
+   private Claim refuseForRestore(Integer planId, Integer runId, boolean ownRow, String why) throws QException
+   {
+      String message = REFUSED_RESTORE_RUNNING + ": " + why;
+      if(ownRow)
+      {
+         Map<String, Serializable> values = new LinkedHashMap<>();
+         values.put("status", "CANCELLED");
+         values.put("endDate", now());
+         values.put("errorMessage", message);
+         values.put("warningCount", 1);
+         catalog.update(BackupsTables.RUN, runId, values);
+      }
+      String planKey = planId == null ? "ad-hoc" : String.valueOf(planId);
+      if(planId != null)
+      {
+         try
+         {
+            planKey = catalog.get(BackupsTables.PLAN, planId).map(p -> p.getValueString("planKey")).orElse(planKey);
+         }
+         catch(QException e)
+         {
+            LOG.debug("Could not look up a plan key", e);
+         }
+      }
+      LOG.warn("A backup was refused: " + why, logPair("planId", planId));
+      BackupsRuntime.getAlertSink().raise("backups.run.refused_restore_running", "backups.run.refused_restore_running:" + planKey, BackupAlertSink.Severity.WARNING,
+         "A backup was refused because a restore of the same tables is running", Map.of("plan", planKey));
+      return (new Claim(Outcome.REFUSED, runId, message));
    }
 
 
@@ -493,7 +595,7 @@ public class BackupRunCoordinator
     ***************************************************************************/
    private enum Outcome
    {
-      STARTED, SKIPPED, QUEUED
+      STARTED, SKIPPED, QUEUED, REFUSED
    }
 
 
@@ -510,7 +612,12 @@ public class BackupRunCoordinator
       {
          BackupRunResult result = new BackupRunResult();
          result.setRunId(runId);
-         result.setStatus(outcome == Outcome.SKIPPED ? SKIPPED_CONCURRENT : QUEUED);
+         result.setStatus(switch(outcome)
+         {
+            case SKIPPED -> SKIPPED_CONCURRENT;
+            case REFUSED -> REFUSED_RESTORE_RUNNING;
+            default -> QUEUED;
+         });
          result.setErrorMessage(message);
          return (result);
       }

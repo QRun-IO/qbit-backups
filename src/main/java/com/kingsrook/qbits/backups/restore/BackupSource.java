@@ -38,9 +38,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kingsrook.qbits.backups.BackupsRuntime;
 import com.kingsrook.qbits.backups.codec.ArtifactTransform;
+import com.kingsrook.qbits.backups.codec.BlobStore;
 import com.kingsrook.qbits.backups.codec.CsvRowCodec;
 import com.kingsrook.qbits.backups.codec.HashingOutputStream;
 import com.kingsrook.qbits.backups.codec.JsonlRowCodec;
+import com.kingsrook.qbits.backups.codec.StorageBlobStore;
 import com.kingsrook.qbits.backups.manifest.BackupManifest;
 import com.kingsrook.qbits.backups.model.BackupsTables;
 import com.kingsrook.qbits.backups.run.BackupCatalog;
@@ -273,6 +275,11 @@ public final class BackupSource
    private void readPart(BackupManifest.Part part, QTableMetaData decodeTable, Consumer<QRecord> sink) throws IOException, QException
    {
       MessageDigest digest = HashingOutputStream.newSha256();
+
+      /////////////////////////////////////////////////////////////////////////
+      // values written as separate objects (spec 8.3) live next to the part //
+      /////////////////////////////////////////////////////////////////////////
+      BlobStore blobs = StorageBlobStore.readOnly(storage, runPrefix + part.key().substring(0, part.key().lastIndexOf('/') + 1), transform);
       try(DigestInputStream stored = new DigestInputStream(storage.openRead(runPrefix + part.key()), digest))
       {
          InputStream plain = transform.unwrap(stored);
@@ -284,7 +291,7 @@ public final class BackupSource
             List<String> records = CsvRowCodec.splitRecords(all);
             if(!records.isEmpty())
             {
-               CsvRowCodec  codec  = new CsvRowCodec(decodeTable, null);
+               CsvRowCodec  codec  = new CsvRowCodec(decodeTable, null).withBlobs(blobs, null);
                List<String> header = CsvRowCodec.splitCells(records.get(0));
                for(int i = 1; i < records.size(); i++)
                {
@@ -294,7 +301,7 @@ public final class BackupSource
          }
          else
          {
-            JsonlRowCodec codec = new JsonlRowCodec(decodeTable, null);
+            JsonlRowCodec codec = new JsonlRowCodec(decodeTable, null).withBlobs(blobs, null);
             BufferedReader reader = new BufferedReader(new InputStreamReader(text, StandardCharsets.UTF_8));
             String line;
             while((line = reader.readLine()) != null)

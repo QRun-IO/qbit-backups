@@ -290,7 +290,7 @@ public final class BackupsProcesses
             {
                case "SUCCEEDED" -> succeeded.incrementCountAndAddPrimaryKey(result.getRunId());
                case "SUCCEEDED_WITH_WARNINGS" -> warnings.incrementCountAndAddPrimaryKey(result.getRunId());
-               case BackupRunCoordinator.SKIPPED_CONCURRENT, BackupRunCoordinator.QUEUED ->
+               case BackupRunCoordinator.SKIPPED_CONCURRENT, BackupRunCoordinator.REFUSED_RESTORE_RUNNING, BackupRunCoordinator.QUEUED ->
                {
                   skipped.incrementCountAndAddPrimaryKey(result.getRunId());
                   skipped.setMessageSuffix(result.getErrorMessage() == null ? null : ": " + result.getErrorMessage());

@@ -252,7 +252,7 @@ public final class BackupsTables
             new Object[] { "restore", "Restore", "restore", Tier.T1, "sourceBackupRunId", "status", "mode", "idStrategy", "matchOn", "targetInstanceName", "startDate", "endDate", "errorMessage" },
             new Object[] { "rows", "Rows", "table_rows", Tier.T2, "rowsInserted", "rowsUpdated", "rowsUnchanged", "rowsDeleted", "rowsSkipped", "rowsErrored", "sequencesResynced" },
             new Object[] { "files", "Files", "attach_file", Tier.T2, "filesRestored", "filesAlreadyPresent", "filesConflicting", "filesMissingFromBackup", "fileBytesRestored" },
-            new Object[] { "system", "Safety and system", "settings", Tier.T3, "preRestoreBackupRunId", "scopeSummary", "automationsSuppressed", "esbSuppressed", "confirmationText", "requestedByUserId", "id", "createDate", "modifyDate" });
+            new Object[] { "system", "Safety and system", "settings", Tier.T3, "preRestoreBackupRunId", "scopeSummary", "scopeTables", "heartbeatDate", "automationsSuppressed", "esbSuppressed", "confirmationText", "requestedByUserId", "id", "createDate", "modifyDate" });
          default -> List.of();
       };
       if(layout.isEmpty())
@@ -640,6 +640,8 @@ public final class BackupsTables
          .withField(ro("targetInstanceName", QFieldType.STRING))
          .withField(ro("scopeSummary", QFieldType.TEXT))
          .withField(ro("preRestoreBackupRunId", QFieldType.INTEGER).withPossibleValueSourceName(RUN))
+         .withField(ro("heartbeatDate", QFieldType.DATE_TIME))
+         .withField(ro("scopeTables", QFieldType.TEXT))
          .withField(roLong("rowsInserted"))
          .withField(roLong("rowsUpdated"))
          .withField(roLong("rowsUnchanged"))
