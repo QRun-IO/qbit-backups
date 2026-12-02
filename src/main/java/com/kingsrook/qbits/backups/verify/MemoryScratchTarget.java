@@ -141,6 +141,7 @@ public class MemoryScratchTarget implements ScratchTarget
             {
                QueryInput input = new QueryInput(scratchName);
                input.setFilter(new QQueryFilter().withOrderBy(new QFilterOrderBy(source.getPrimaryKeyField(), true)).withSkip(skip).withLimit(pageSize));
+               input.setShouldFetchHeavyFields(true);
                input.withPermissionBypass("backups verify scratch");
                List<QRecord> page = new QueryAction().execute(input).getRecords();
                page.forEach(consumer);

@@ -19,13 +19,16 @@ package com.kingsrook.qbits.backups.codec;
 
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 
 
@@ -37,6 +40,12 @@ import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
  ** so the codec works on records (a record may span lines): encode() returns a
  ** text that may contain embedded newlines, and the part writer appends one
  ** newline after each.
+ **
+ ** A BLOB is never written inline: its cell is a {@link BlobReference} (the JSON
+ ** text {"blob":"blobs/&lt;pk&gt;/&lt;field&gt;.bin","sha256":"...","size":N}), and the
+ ** bytes go to the {@link BlobStore} as their own object.  Other fields the writer
+ ** names as separate (heavy fields under SEPARATE_OBJECTS) are written the same way.
+ ** Older backups that wrote BLOBs as base64 are still read.
  *******************************************************************************/
 public class CsvRowCodec implements RowCodec
 {
@@ -44,6 +53,9 @@ public class CsvRowCodec implements RowCodec
 
    private final QTableMetaData table;
    private final List<String>   fieldNames;
+
+   private BlobStore   blobs;
+   private Set<String> separateFields = Set.of();
 
 
 
@@ -59,6 +71,20 @@ public class CsvRowCodec implements RowCodec
          names.removeAll(excludedFields);
       }
       this.fieldNames = new ArrayList<>(names);
+   }
+
+
+
+   /*******************************************************************************
+    ** Where the objects behind references are written (encode) and read (decode),
+    ** and which fields besides BLOBs are written as objects.  Without a store,
+    ** encode only computes the references and decode leaves a reference as it is.
+    *******************************************************************************/
+   public CsvRowCodec withBlobs(BlobStore blobs, Collection<String> separateFields)
+   {
+      this.blobs = blobs;
+      this.separateFields = separateFields == null ? Set.of() : Set.copyOf(separateFields);
+      return (this);
    }
 
 
@@ -103,6 +129,14 @@ public class CsvRowCodec implements RowCodec
          if(value == null)
          {
             sb.append(NULL_TOKEN);
+         }
+         else if(value instanceof BlobReference reference)
+         {
+            sb.append(quoteIfNeeded(reference.toJson()));
+         }
+         else if(table.getField(name).getType() == QFieldType.BLOB || separateFields.contains(name))
+         {
+            sb.append(quoteIfNeeded(BlobCells.externalize(blobs, table, record, name, value).toJson()));
          }
          else
          {
@@ -152,7 +186,8 @@ public class CsvRowCodec implements RowCodec
          }
          else
          {
-            values.put(header.get(i), FieldValueCodec.fromCanonicalText(field.getType(), cell));
+            BlobReference reference = BlobReference.fromText(cell);
+            values.put(header.get(i), reference != null ? BlobCells.resolve(blobs, field.getType(), reference) : FieldValueCodec.fromCanonicalText(field.getType(), cell));
          }
       }
       QRecord record = new QRecord();

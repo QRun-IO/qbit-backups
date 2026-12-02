@@ -35,6 +35,8 @@ import com.kingsrook.qqq.backend.core.jobs.progress.JobProgress;
  *******************************************************************************/
 public class BackupRunRequest
 {
+   private Runnable heartbeatListener;
+
    private PlanSettings               settings;
    private ScopeResolver.ResolvedScope scope;
    private String                     trigger         = "MANUAL";
@@ -57,6 +59,28 @@ public class BackupRunRequest
    private ResumeState                resume;
    private JobProgress                progress = JobProgress.current();
    private String                     runKey;
+
+
+
+   /*******************************************************************************
+    ** Called at every heartbeat of the run (null for none): a restore that takes its
+    ** pre-restore backup keeps its own heartbeat alive through it.
+    *******************************************************************************/
+   public Runnable getHeartbeatListener()
+   {
+      return (heartbeatListener);
+   }
+
+
+
+   /*******************************************************************************
+    ** Set the heartbeat listener.
+    *******************************************************************************/
+   public BackupRunRequest withHeartbeatListener(Runnable heartbeatListener)
+   {
+      this.heartbeatListener = heartbeatListener;
+      return (this);
+   }
 
 
 

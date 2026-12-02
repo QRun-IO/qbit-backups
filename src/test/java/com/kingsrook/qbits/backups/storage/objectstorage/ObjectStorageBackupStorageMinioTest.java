@@ -74,8 +74,11 @@ class ObjectStorageBackupStorageMinioTest
    @BeforeAll
    static void startMinio() throws Exception
    {
-      org.junit.jupiter.api.Assumptions.assumeTrue(org.testcontainers.DockerClientFactory.instance().isDockerAvailable(), "Docker is not available: skipping the MinIO tests");
-      minio = new GenericContainer<>("minio/minio:latest").withCommand("server", "/data").withExposedPorts(9000)
+      if(!org.testcontainers.DockerClientFactory.instance().isDockerAvailable())
+      {
+         MinioRequirement.unavailable(System::getenv, "Docker is not available");
+      }
+      minio = new GenericContainer<>(MinioRequirement.image(System::getenv)).withCommand("server", "/data").withExposedPorts(9000)
          .withEnv("MINIO_ROOT_USER", "minioadmin").withEnv("MINIO_ROOT_PASSWORD", "minioadmin")
          .waitingFor(Wait.forHttp("/minio/health/live").forPort(9000));
       try
@@ -84,9 +87,10 @@ class ObjectStorageBackupStorageMinioTest
       }
       catch(RuntimeException e)
       {
-         // for example CI with a remote Docker that cannot pull the image: skip, never fail the build
+         // for example a developer without the pull secret for the pinned image: skip.  CI sets
+         // BACKUPS_REQUIRE_MINIO=true, and then this fails the build
          minio = null;
-         org.junit.jupiter.api.Assumptions.assumeTrue(false, "MinIO could not be started: " + e.getMessage());
+         MinioRequirement.unavailable(System::getenv, "MinIO " + MinioRequirement.image(System::getenv) + " could not be started: " + e.getMessage());
       }
       String endpoint = "http://" + minio.getHost() + ":" + minio.getMappedPort(9000);
 
