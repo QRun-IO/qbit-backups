@@ -44,11 +44,13 @@ name: Release candidate
     types:
     - qbit-rc-published
 permissions:
-  contents: write
-  actions: read
-  checks: read
+  contents: read
 jobs:
   release-rc:
+    permissions:
+      contents: write
+      actions: read
+      checks: read
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch'
       || (github.event_name == 'pull_request' && github.event.pull_request.merged
       == true && github.event.pull_request.base.ref == 'develop' && contains(github.event.pull_request.labels.*.name,
@@ -71,4 +73,7 @@ jobs:
         || inputs.branch || '' }}
       version: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.version
         || inputs.version || '' }}
-    secrets: inherit
+    secrets:
+      CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+      CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+      QRUN_TAG_SIGNING_KEY: ${{ secrets.QRUN_TAG_SIGNING_KEY }}

@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -479,7 +484,7 @@ class RestoreModesTest
           *******************************************************************************/
          @Override
          public List<QRecord> insert(com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData table, List<QRecord> records, RestoreRequest options, QBackendTransaction tx)
-            throws com.kingsrook.qqq.backend.core.exceptions.QException
+               throws com.kingsrook.qqq.backend.core.exceptions.QException
          {
             calls.add("insert:" + records.size() + ":" + (tx != null));
             return (standard.insert(table, records, options, tx));
@@ -492,7 +497,7 @@ class RestoreModesTest
           *******************************************************************************/
          @Override
          public List<QRecord> update(com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData table, List<QRecord> records, RestoreRequest options, QBackendTransaction tx)
-            throws com.kingsrook.qqq.backend.core.exceptions.QException
+               throws com.kingsrook.qqq.backend.core.exceptions.QException
          {
             calls.add("update:" + records.size() + ":" + (tx != null));
             return (standard.update(table, records, options, tx));
@@ -505,7 +510,7 @@ class RestoreModesTest
           *******************************************************************************/
          @Override
          public long delete(com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData table, List<Serializable> primaryKeys, RestoreRequest options, QBackendTransaction tx)
-            throws com.kingsrook.qqq.backend.core.exceptions.QException
+               throws com.kingsrook.qqq.backend.core.exceptions.QException
          {
             return (standard.delete(table, primaryKeys, options, tx));
          }
@@ -539,7 +544,7 @@ class RestoreModesTest
           *******************************************************************************/
          @Override
          public List<String> resyncSequences(java.util.Collection<com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData> tables)
-            throws com.kingsrook.qqq.backend.core.exceptions.QException
+               throws com.kingsrook.qqq.backend.core.exceptions.QException
          {
             tables.forEach(t -> calls.add("resync:" + t.getName()));
             return (tables.stream().map(com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData::getName).toList());

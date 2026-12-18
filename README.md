@@ -1,5 +1,7 @@
 # QBit Backups
 
+> Local candidate `0.1.0-RC.17` uses Java 21, QQQ `4.3.0-RC.1`, QBit parent `3.0.0-RC.1` and Object Storage `0.2.0-RC.2`. Stage these artifacts locally. The pinned Gitea workflow runs verification with publication disabled.
+
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 [![Java](https://img.shields.io/badge/java-21+-blue.svg)](https://adoptium.net/)
 
@@ -10,7 +12,7 @@
 ## Requirements
 
 - Java 21.
-- QQQ `4.1.0-RC.8` or later.
+- QQQ `4.3.0-RC.1` for this candidate.
 
 ## Install
 
@@ -147,3 +149,12 @@ read-only list/head mode, including on unlocked buckets. They never write, delet
 or resolve prune credentials. The Test destination action retains its write tests.
 Storage calls are bounded by the central runner, with deadline checks between calls.
 Override intervals in `health_check` and disable checks through `health_check.enabled`.
+
+## Build, install and use the QQQ 4.3 candidate
+
+Use Java 21. Make sure Maven can resolve QQQ 4.3.0-RC.1, qbit-build-parent 3.0.0-RC.1 and any required sibling QBits.
+Run `bash ./mvnw -B install` from the repository root to test and install the candidate locally.
+Add `com.kingsrook.qbits:qbit-backups:0.1.0-RC.17` to a test application. The entry point is `com.kingsrook.qbits.backups.BackupsQBitProducer`.
+
+The release target is the Product tier of KofTwentyTwo standards 1.2.1. Certification is pending.
+See [contribution guidelines](CONTRIBUTING.md) and [security reporting and support](SECURITY.md).

@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -45,6 +50,7 @@ import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.instances.AbstractQQQApplication;
 import com.kingsrook.qqq.backend.core.instances.QInstanceValidator;
+import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
@@ -77,6 +83,8 @@ import com.kingsrook.qqq.middleware.javalin.QApplicationJavalinServer;
  *******************************************************************************/
 public class BackupsDemoServer extends AbstractQQQApplication
 {
+   private static final QLogger LOG = QLogger.getLogger(BackupsDemoServer.class);
+
    public static final String BACKEND = "memory";
 
    static final InMemoryBackupStorage BACKUPS = new InMemoryBackupStorage();
@@ -341,6 +349,6 @@ public class BackupsDemoServer extends AbstractQQQApplication
       seed(seedInstance);
 
       new QApplicationJavalinServer(application).withPort(port).withServeFrontendNext(true).start();
-      System.out.println("Backups demo on http://localhost:" + port + "/app/admin/backups");
+      LOG.info("Backups demo on http://localhost:" + port + "/app/admin/backups");
    }
 }

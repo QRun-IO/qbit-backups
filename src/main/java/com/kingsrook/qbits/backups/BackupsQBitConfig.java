@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -22,8 +27,8 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import com.kingsrook.qbits.backups.codec.ArtifactTransform;
 import com.kingsrook.qbits.backups.codec.StreamingCipherTransform;
-import com.kingsrook.qbits.backups.verify.ScratchTarget;
 import com.kingsrook.qbits.backups.storage.BackupStorage;
+import com.kingsrook.qbits.backups.verify.ScratchTarget;
 import com.kingsrook.qqq.backend.core.crypto.QKeyProviderInterface;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.qbits.QBitConfig;

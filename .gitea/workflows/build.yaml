@@ -1,7 +1,12 @@
 name: build
 on:
   push:
+permissions:
+  contents: read
 jobs:
   maven:
-    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/maven.yaml@v1
-    secrets: inherit
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/maven.yaml@6d0b70f5102647adc6d12045aab49001985e37f4
+    secrets:
+      PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+    with:
+      publish: false

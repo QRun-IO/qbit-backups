@@ -1,0 +1,8 @@
+# Reviewed historical Gitleaks matches. Each entry is limited to one commit, path, rule and line.
+# Recheck against source before changing an entry. Keep new occurrences visible.
+
+# A sanitize assertion uses PEM boundary text around a mock body and checks the redacted result.
+0c28ea62637cdb574e2a4b7a50542d67e6ffcebf:src/test/java/com/kingsrook/qbits/backups/run/FailureTextTest.java:private-key:83
+
+# The backups test injects the shared sentinel into an in-memory storage fixture.
+8d56613f7d6e6f42535dea9aa5a9c687ad0ff66a:src/test/java/com/kingsrook/qbits/backups/health/BackupsHealthChecksTest.java:generic-api-key:59

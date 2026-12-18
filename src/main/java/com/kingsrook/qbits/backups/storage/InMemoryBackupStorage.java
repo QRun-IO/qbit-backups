@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -49,6 +54,9 @@ public class InMemoryBackupStorage implements BackupStorage
    private Predicate<String>      failWritesFor;
    private Set<StorageCapability> capabilities = EnumSet.of(StorageCapability.OBJECT_LOCK, StorageCapability.SERVER_SIDE_COPY, StorageCapability.MULTIPART);
 
+   /***************************************************************************
+    ** Store the payload and its retention metadata together for each backup object.
+    **************************************************************************/
    private record Entry(byte[] bytes, Map<String, String> metadata, Instant lastModified, Instant lockedUntil)
    {
    }
