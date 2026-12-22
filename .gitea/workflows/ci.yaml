@@ -1,0 +1,170 @@
+name: build
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '20 1 * * 2'
+
+permissions:
+  contents: read
+
+jobs:
+  pr:
+    if: github.event_name != 'schedule'
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/pr-gates.yaml@b36bdc5dd50ab29c1741d0c45636a8dc5bb170d0
+
+  security:
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/security.yaml@b36bdc5dd50ab29c1741d0c45636a8dc5bb170d0
+    with:
+      sbom: true
+      # Maven executes project code. Accept only the maintainer's same-repository release PR.
+      qrun-maven-reactor: >-
+        ${{ github.repository == 'QRun-IO/qbit-backups' && (
+        (github.event_name == 'push' &&
+        (github.ref == 'refs/heads/feature/qqq-4.3.1-publish' ||
+        github.ref == 'refs/heads/main' || github.ref == 'refs/tags/v0.1.0')) ||
+        (github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
+        (github.event_name == 'pull_request' && github.actor == 'james.maes' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'feature/qqq-4.3.1-publish' && github.event.pull_request.base.ref == 'main')) }}
+
+  security-codeql:
+    runs-on: container-build
+    timeout-minutes: 60
+    container:
+      image: node:22.23.4-bookworm@sha256:7702d8aa4d5910871692af4480eb3ba86f23047a6417a44d857d06c95d060d3f
+      volumes:
+        - /var/lib/gitea-job-workspace:${{ github.workspace }}
+    steps:
+      - uses: builtin:checkout
+        with:
+          persist-credentials: false
+      - name: Analyze source and block high or critical results
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          curl --fail --location --silent --show-error --retry 3 --output "$work/bundle.tar.gz" \
+            https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.27.7/codeql-bundle-linux64.tar.gz
+          echo "3305b7323394d5a0e31b1804bdb6869ecb79417d14b8a7d1ae66e5fdc347ff60  $work/bundle.tar.gz" | sha256sum -c -
+          tar -xzf "$work/bundle.tar.gz" -C "$work"
+          export PATH="$work/codeql:$PATH"
+          codeql database create "$work/db" --language=java --build-mode=none
+          codeql database analyze "$work/db" codeql/java-queries:codeql-suites/java-security-extended.qls \
+            --ram=4096 --threads=1 \
+            --format=sarif-latest --output="$work/analysis.sarif"
+          node - "$work/analysis.sarif" <<'NODE'
+          const report = JSON.parse(require('node:fs').readFileSync(process.argv[2], 'utf8'))
+          if (!report.runs?.length) throw Error('No CodeQL run')
+          for (const run of report.runs) {
+            if (run.invocations?.some(i => i.executionSuccessful === false)) throw Error('Failed CodeQL invocation')
+            const rules = [run.tool.driver, ...(run.tool.extensions ?? [])].flatMap(t => t.rules ?? [])
+            if (!rules.length || !Array.isArray(run.results)) throw Error('Incomplete analysis')
+            const byId = new Map(rules.map(r => [r.id, r.properties?.['security-severity']]))
+            for (const result of run.results) {
+              if (!byId.has(result.ruleId)) throw Error('Unknown CodeQL rule')
+              const score = Number.parseFloat(byId.get(result.ruleId))
+              if (score >= 7 || (!Number.isFinite(score) && result.level === 'error')) {
+                console.error('Blocking CodeQL result', result.ruleId)
+                process.exitCode = 1
+              }
+            }
+          }
+          NODE
+
+  maven:
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/maven.yaml@b36bdc5dd50ab29c1741d0c45636a8dc5bb170d0
+    permissions:
+      contents: read
+      packages: read
+    with:
+      maven-args: -Pqrun-build-plugins
+      publish: false
+
+  release:
+    if: github.event_name == 'push' && github.repository == 'QRun-IO/qbit-backups' && github.ref == 'refs/tags/v0.1.0'
+    needs: [pr, security, security-codeql, maven]
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/release-maven.yaml@b36bdc5dd50ab29c1741d0c45636a8dc5bb170d0
+    permissions:
+      contents: write
+      packages: read
+    with:
+      maven-args: -Pqrun-build-plugins
+      # The parent binds qbit-checkstyle to validate with the guardrails rules.
+      checkstyle: false
+      forbid-snapshots: true
+      verify-reproducible: true
+      verified-draft: true
+      publish-packages: false
+      publish-central: false
+      publish-release: false
+      reactor-modules: |
+        . qbit-backups
+
+  publish:
+    if: github.event_name == 'push' && github.repository == 'QRun-IO/qbit-backups' && github.ref == 'refs/tags/v0.1.0' && needs.release.result == 'success' && needs.release.outputs.manifest-sha256 != ''
+    needs: release
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/release-attest.yaml@b36bdc5dd50ab29c1741d0c45636a8dc5bb170d0
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    with:
+      manifest-sha256: ${{ needs.release.outputs.manifest-sha256 }}
+      publish: true
+
+  install-published:
+    if: github.event_name == 'push' && github.repository == 'QRun-IO/qbit-backups' && github.ref == 'refs/tags/v0.1.0' && needs.publish.result == 'success'
+    needs: publish
+    permissions:
+      contents: read
+    runs-on: container-build
+    timeout-minutes: 20
+    container:
+      image: maven:3.9.11-eclipse-temurin-21@sha256:6fdc855a6ed81d288ca7ca37ac6ff5e9308b612485c0801d70b25a858c83d237
+      volumes:
+        - /var/lib/gitea-job-workspace:${{ github.workspace }}
+    steps:
+      - uses: builtin:checkout
+        with:
+          persist-credentials: false
+      - name: Install the public qbit-backups dependency in a clean application
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          cp -R .gitea/release-consumer "$work/app"
+          cd "$work/app"
+          cat > "$work/settings.xml" <<'XML'
+          <settings>
+            <mirrors>
+              <mirror><id>central-proxy</id><mirrorOf>central</mirrorOf><url>https://maven.kof22.com/maven2/</url></mirror>
+            </mirrors>
+            <profiles>
+              <profile>
+                <id>qrun</id>
+                <repositories>
+                  <repository>
+                    <id>qrun-packages</id>
+                    <url>https://git.kof22.com/api/packages/QRun-IO/maven</url>
+                    <releases><checksumPolicy>fail</checksumPolicy></releases>
+                    <snapshots><enabled>false</enabled></snapshots>
+                  </repository>
+                </repositories>
+              </profile>
+            </profiles>
+            <activeProfiles><activeProfile>qrun</activeProfile></activeProfiles>
+          </settings>
+          XML
+          mvn -B -ntp -s "$work/settings.xml" -Dmaven.repo.local="$work/m2" -DfailIfNoTests=true verify
+          # A fallback from another repository cannot prove the QRun packages are installable.
+          for path in qqq/qqq-backend-core/4.3.1/qqq-backend-core-4.3.1.jar qbits/qbit-backups/0.1.0/qbit-backups-0.1.0.jar; do
+            file="$work/m2/com/kingsrook/$path"
+            test -s "$file"
+            grep -Fqx "$(basename "$file")>qrun-packages=" "$(dirname "$file")/_remote.repositories"
+          done

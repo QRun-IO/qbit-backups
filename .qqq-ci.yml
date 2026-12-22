@@ -6,11 +6,11 @@ browsers: true
 api_checks: false
 docs_only: false
 release_on_main: false
-release_tag_policy: v-prefix
-test_branch_policy: non-release-no-hotfix
+release_tag_policy: stable
+test_branch_policy: non-release
 publish:
   snapshot: true
   release_candidate: true
   release: true
-  hotfix: true
   asciidoc: false
+release_completion: true
