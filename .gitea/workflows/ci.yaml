@@ -14,7 +14,7 @@ jobs:
     uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/pr-gates.yaml@b36bdc5dd50ab29c1741d0c45636a8dc5bb170d0
 
   security:
-    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/security.yaml@b36bdc5dd50ab29c1741d0c45636a8dc5bb170d0
+    uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/security.yaml@286455ccde437e46dd698e5f3d1e8455e8baa7b1
     with:
       sbom: true
       # Maven executes project code. Accept only the maintainer's same-repository release PR.
